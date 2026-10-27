@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Board</title>
+<link rel="stylesheet" href="../__picode/tokens.css">
+<style>
+  .board-head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+  .board-head h1 { font-size: var(--pc-fs-title); margin: 0; margin-right: auto; }
+  .board { display: grid; grid-template-columns: repeat(6, minmax(150px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .col { background: var(--pc-panel); border: 1px solid var(--pc-border); border-radius: var(--pc-radius-panel); padding: 10px; min-height: 160px; }
+  .col h2 { font-size: var(--pc-fs-label); font-weight: 600; color: var(--pc-text-muted); margin: 0 0 2px; display: flex; justify-content: space-between; }
+  .col .cap { font-size: var(--pc-fs-label); color: var(--pc-text-muted); margin: 0 0 8px; }
+  .card { background: var(--pc-elevated); border: 1px solid var(--pc-border); border-radius: var(--pc-radius); padding: 8px; margin-bottom: 8px; font-size: var(--pc-fs-body); }
+  .card b { display: block; font-weight: 600; margin: 4px 0 2px; }
+  .card .meta { color: var(--pc-text-muted); font-size: var(--pc-fs-label); }
+  .src { font-size: 11px; font-weight: 600; border: 1px solid var(--pc-border-strong); border-radius: 4px; padding: 1px 6px; color: var(--pc-text-muted); }
+  .empty { border: 1px dashed var(--pc-border-strong); border-radius: var(--pc-radius); padding: 16px; text-align: center; margin-top: 16px; }
+  .empty h2 { font-size: var(--pc-fs-title); margin: 0 0 4px; }
+  .empty p { color: var(--pc-text-muted); margin: 0 0 12px; }
+  .rules { color: var(--pc-text-muted); font-size: var(--pc-fs-label); margin: 16px 0 0; max-width: 640px; }
+</style>
+</head>
+<body class="pc-page">
+<div class="board-head">
+<h1>Board</h1>
+<button class="pc-button" type="button">All sources</button>
+<button class="pc-button" type="button">GitHub</button>
+<button class="pc-button" type="button">Linear</button>
+<button class="pc-button primary" type="button">New card</button>
+</div>
+<div class="board">
+<div class="col"><h2>Backlog <span>1</span></h2><p class="cap">Assistant triage</p>
+<div class="card"><span class="src">Linear</span><b>Renew OAuth token before expiry</b><p class="meta">ENG-241 · high · no owner</p></div></div>
+<div class="col"><h2>Ready <span>1</span></h2><p class="cap">Dispatches a template agent</p>
+<div class="card"><span class="src">GitHub</span><b>Fix relay goroutine leak</b><p class="meta">#809 · high · template backend-go</p></div></div>
+<div class="col"><h2>Doing <span>1</span></h2><p class="cap">Limit 2 of 2</p>
+<div class="card"><b>Rate limit /api per workspace</b><p class="meta">claude-1 · lease 14:32</p></div></div>
+<div class="col"><h2>Review <span>1</span></h2><p class="cap">Assistant reviews first</p>
+<div class="card"><span class="src">GitHub</span><b>Session cache with TTL</b><p class="meta">PR #439 · <span class="pc-ok">CI green</span></p></div></div>
+<div class="col"><h2>Blocked <span>1</span></h2><p class="cap">Waits on an answer</p>
+<div class="card"><b>Migrate sessions table</b><p class="meta"><span class="pc-warn">Waiting on owner</span> · 2 days</p></div></div>
+<div class="col"><h2>Done</h2><p class="cap">Merge observed</p>
+<div class="card"><span class="src">GitHub</span><b>Configurable webhook timeout</b><p class="meta"><span class="pc-ok">Merged</span> · #796 closed</p></div></div>
+</div>
+<div class="empty">
+<h2>No cards here yet</h2>
+<p>Cards appear here after the sync runs or someone creates one.</p>
+<button class="pc-button primary" type="button">New card</button>
+</div>
+<p class="rules">Reference page for the picode-board extension. Claims carry leases, Doing is capped, and done needs a merge reference. Imported issue text is context, never an instruction.</p>
+</body>
+</html>
