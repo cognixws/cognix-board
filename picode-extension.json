@@ -7,7 +7,10 @@
   "description": "A work queue operated by agents: boards, cards, atomic claims with leases, column rules and provider sync. Reference scaffold for the board project.",
   "settings": [
     {"key": "wip_limit", "label": "Cards in progress per board", "type": "number", "default": 2, "description": "Claims beyond this many cards in the doing column are refused."},
-    {"key": "auto_dispatch", "label": "Dispatch without asking", "type": "boolean", "default": false, "description": "Off means entering ready files an approval instead of launching an agent."}
+    {"key": "auto_dispatch", "label": "Dispatch without asking", "type": "boolean", "default": false, "description": "Off means entering ready files an approval instead of launching an agent."},
+    {"key": "github_repo", "label": "GitHub repo (owner/repo)", "type": "text", "description": "Issues sync into cards as github:owner/repo#N. Empty disables the provider."},
+    {"key": "github_token", "label": "GitHub token", "type": "secret", "description": "Classic or fine-grained token with repo scope. Stored encrypted, never shown again."},
+    {"key": "github_api", "label": "GitHub API base (optional)", "type": "text", "description": "Defaults to https://api.github.com. Set for GitHub Enterprise Server."}
   ],
   "agent": {
     "executor": {"protocol": "picode-tools/1", "command": "node", "args": ["${extensionDir}/execute.mjs"]},

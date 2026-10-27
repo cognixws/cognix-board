@@ -9,11 +9,25 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, two settings |
+| `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, four settings |
 | `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
-| `process.mjs` | Sync skeleton plus `/status`; providers (GitHub, Linear, Jira) land here next |
+| `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
+| `process.mjs` | Sync tick plus `/status`; GitHub wired, Linear/Jira next |
 | `ui/board.html` | Reference board page documenting columns and move rules |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
+
+## GitHub provider
+
+Set `github_repo` (`owner/repo`) and `github_token` on the extension's
+page; every 5 minutes the process pulls issues and upserts cards by
+`github:owner/repo#N`. Open issues land in `backlog`; closed ones move to
+`done` (`closed upstream` event); a reopened issue returns to `backlog`.
+Field refreshes never touch an agent's column or lease. Priority comes
+from labels (`priority:high` or `p0`, `p1`, `p2`); pull requests are
+skipped. Agent `comment` notes made after the provider was configured are
+posted back as issue comments (`[board <id> · <agent>] …`) and flagged
+`mirrored`; older notes stay local so enabling the provider never spams.
+`github_api` overrides the API base for GitHub Enterprise Server.
 
 ## Rules the tools enforce
 
