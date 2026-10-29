@@ -11,9 +11,10 @@ commitment.
 |---|---|
 | `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, four settings |
 | `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
+| `rules.mjs` | The domain rules both callers share: columns, leases, WIP cap, merge rule (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
-| `process.mjs` | Sync tick plus `/status`; GitHub wired, Linear/Jira next |
-| `ui/board.html` | Reference board page documenting columns and move rules |
+| `process.mjs` | Sync tick; `/status`, and the live page\u2019s `GET /board` plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`) through the shared rules; GitHub wired, Linear/Jira next |
+| `ui/board.html` | The live board page: reads `GET /board` every 5 s and on focus, moves and comments through the shared rules; claims stay agent verbs (it only releases an expired lease) |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
 
 ## GitHub provider
@@ -36,6 +37,14 @@ posted back as issue comments (`[board <id> · <agent>] …`) and flagged
 - `done` needs `reason: merge <revision>` — an observed merge closes cards.
 - `create` is idempotent per external source id.
 - Imported issue text is returned marked untrusted.
+
+## The page and the tools share one rulebook
+
+`rules.mjs` is the only implementation of the domain: the agent executor
+and the page process both call it, so a move made from the browser obeys
+the same lease, WIP and merge rules as a tool call. Page writes travel
+through PiCode's page relay and demand its proxy secret; reads stay
+loopback-open like `/status`.
 
 ## Try it
 

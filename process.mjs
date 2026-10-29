@@ -1,37 +1,31 @@
-// picode-board background process: GitHub Issues provider plus a status
-// endpoint. Each tick reads its settings through PiCode's Host API
-// (GET /api/ext/v1/settings with the extension token), syncs the
-// configured repo, and mirrors fresh agent notes back as issue comments.
-// With no repo/token configured the process keeps the store healthy and
-// answers /status.
+// picode-board background process: GitHub Issues provider, the status
+// endpoint and the live page's read/write endpoints. Each tick reads its
+// settings through PiCode's Host API (GET /api/ext/v1/settings with the
+// extension token), syncs the configured repo, and mirrors fresh notes back
+// as issue comments. With no repo/token configured the process keeps the
+// store healthy and answers /status and /board.
 import { createServer } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { readFileSync, writeFileSync, existsSync, mkdirSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
   parseRepo, parseApiBase, fetchIssues, syncStore, mirrorableNotes,
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
+import { load, save, ops, summary, COLUMNS } from "./rules.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
-const storeFile = join(dataDir, "boards.json");
 const SYNC_EVERY_MS = 5 * 60 * 1000;
 
+// The proxy secret the daemon adds on the page's relayed calls. Writes
+// require it, so a random local program cannot mutate the board through
+// this port; reads stay open like /status (loopback only anyway).
+const proxySecret = process.env.PICODE_EXT_PROXY_SECRET ?? "";
+
 const status = { providers: [], lastOk: null, lastError: null, lastTick: null };
-
-function readStore() {
-  try {
-    if (existsSync(storeFile)) return JSON.parse(readFileSync(storeFile, "utf8"));
-  } catch { /* repaired below */ }
-  return { boards: {} };
-}
-
-function writeStore(store) {
-  mkdirSync(dataDir, { recursive: true });
-  writeFileSync(storeFile, JSON.stringify(store, null, 2));
-}
+let cachedWipLimit = 2; // refreshed each tick from the settings; the page reads the cache
 
 // The daemon serves the Host API over loopback HTTPS with PiCode's own
 // (mkcert) certificate, which node does not trust out of the box. Try the
@@ -89,13 +83,15 @@ function hostCall(path) {
 }
 
 async function hostSettings() {
-  return hostCall("/api/ext/v1/settings");
+  const settings = await hostCall("/api/ext/v1/settings");
+  cachedWipLimit = Number(settings.values?.wip_limit) || 2;
+  return settings;
 }
 
 let rateBackoffUntil = 0;
 
 async function syncTick() {
-  mkdirSync(dataDir, { recursive: true });
+  save(dataDir, load(dataDir)); // keep the store healthy even with no provider
   status.lastTick = new Date().toISOString();
   let settings = { values: {}, secrets: {} };
   try {
@@ -110,11 +106,10 @@ async function syncTick() {
   if (!repo || !token) {
     status.providers = [];
     status.lastError = null;
-    writeStore(readStore()); // repair shape only
     return status;
   }
   if (Date.now() < rateBackoffUntil) return status;
-  const store = readStore();
+  const store = load(dataDir);
   store.sync ??= {};
   const prev = store.sync.github ?? {};
   if (!prev.since) prev.since = status.lastTick;
@@ -136,31 +131,93 @@ async function syncTick() {
     if (e.code === "rate") rateBackoffUntil = Date.now() + backoffMs(e);
   }
   store.sync.github = prev;
-  writeStore(store);
+  save(dataDir, store);
   return status;
 }
 
-const server = createServer((req, res) => {
-  if (req.url === "/status") {
-    const store = readStore();
-    const boards = Object.values(store.boards ?? {});
-    const cards = boards.reduce((n, b) => n + Object.keys(b.cards ?? {}).length, 0);
-    res.writeHead(200, { "content-type": "application/json" });
-    res.end(JSON.stringify({
-      id: process.env.PICODE_EXT_ID ?? "picode-board",
-      boards: boards.length, cards, ...status, hostTLS,
-    }));
-  } else {
-    res.writeHead(404);
-    res.end("not found");
-  }
-});
+function json(res, code, body) {
+  res.writeHead(code, { "content-type": "application/json" });
+  res.end(JSON.stringify(body));
+}
 
-server.listen(port, "127.0.0.1", () => {
-  syncTick().then((s) => {
-    console.log(`picode-board: store at ${storeFile}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host TLS: ${hostTLS.verified ? `verified (${hostTLS.how})` : hostTLS.how}`);
+function readBody(req) {
+  return new Promise((resolve, reject) => {
+    let data = "";
+    req.on("data", (c) => {
+      data += c;
+      if (data.length > 100_000) { reject(new Error("Request body too large.")); req.destroy(); }
+    });
+    req.on("end", () => resolve(data));
+    req.on("error", reject);
   });
-});
+}
 
-const timer = setInterval(() => { syncTick().catch(() => {}); }, SYNC_EVERY_MS);
-timer.unref();
+// The page's endpoints. GET /board returns the store and the sync facts;
+// the POST routes run the same rules.mjs ops the agent executor runs.
+export function createHandler(deps = {}) {
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick };
+  return async (req, res) => {
+    const url = new URL(req.url, "http://localhost");
+    if (req.method === "GET" && url.pathname === "/status") {
+      const store = load(dirs.dataDir);
+      const boards = Object.values(store.boards ?? {});
+      const cards = boards.reduce((n, b) => n + Object.keys(b.cards ?? {}).length, 0);
+      json(res, 200, { id: process.env.PICODE_EXT_ID ?? "picode-board", boards: boards.length, cards, ...status, hostTLS });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/board") {
+      const store = load(dirs.dataDir);
+      json(res, 200, {
+        boards: store.boards ?? {}, sync: store.sync ?? {}, wip_limit: cachedWipLimit,
+        providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
+      });
+      return;
+    }
+    const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release" };
+    if (req.method === "POST" && writes[url.pathname]) {
+      if (dirs.secret && req.headers["x-picode-proxy-secret"] !== dirs.secret) {
+        json(res, 403, { error: "Writes go through PiCode's page relay." });
+        return;
+      }
+      let args;
+      try { args = JSON.parse(await readBody(req) || "{}"); }
+      catch { json(res, 400, { error: "Bad JSON body." }); return; }
+      if (url.pathname === "/comment" && (!args.card || !args.text)) { json(res, 400, { error: "A note needs its card and text." }); return; }
+      if (url.pathname === "/move" && !args.card) { json(res, 400, { error: "Move needs its card." }); return; }
+      if (url.pathname === "/card" && !args.title) { json(res, 400, { error: "Give the card a title." }); return; }
+      try {
+        const now = new Date().toISOString();
+        const store = load(dirs.dataDir);
+        const out = writes[url.pathname] === "create"
+          ? ops.create(store, args, { agent: "owner (page)", now })
+          : { card: ops[writes[url.pathname]](store, args, { agent: "owner (page)", now }) };
+        if (!out.duplicate) save(dirs.dataDir, store);
+        json(res, 200, { ok: true, card: summary(out.card), duplicate: !!out.duplicate });
+      } catch (e) {
+        json(res, 400, { error: e.message });
+      }
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/sync") {
+      dirs.onSync().catch(() => {});
+      json(res, 202, { ok: true });
+      return;
+    }
+    json(res, 404, { error: "not found" });
+  };
+}
+
+const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];
+if (isMain || !process.argv[1]) {
+  const server = createServer(createHandler());
+  server.listen(port, "127.0.0.1", () => {
+    syncTick().then((s) => {
+      console.log(`picode-board: store at ${join(dataDir, "boards.json")}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host TLS: ${hostTLS.verified ? `verified (${hostTLS.how})` : hostTLS.how}`);
+    });
+  });
+
+  const timer = setInterval(() => { syncTick().catch(() => {}); }, SYNC_EVERY_MS);
+  timer.unref();
+}
+
+export { COLUMNS };
