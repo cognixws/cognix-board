@@ -17,7 +17,7 @@
   .status { margin-left: auto; font-size: var(--pc-fs-label); color: var(--pc-text-muted); display: flex; align-items: center; gap: 8px; white-space: nowrap; }
   .status .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--pc-ok); flex: none; }
   .status.err .dot { background: var(--pc-warn); }
-  .board { display: grid; grid-template-columns: repeat(6, minmax(168px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 4px; }
+  .board { display: grid; grid-template-columns: repeat(6, minmax(148px, 1fr)); gap: 8px; overflow-x: auto; padding-bottom: 4px; }
   .col { background: var(--pc-panel); border: 1px solid var(--pc-border); border-radius: var(--pc-radius-panel); padding: 8px; min-height: 180px; }
   .col h2 { font-size: var(--pc-fs-label); font-weight: 600; color: var(--pc-text-muted); margin: 2px 2px 8px; display: flex; justify-content: space-between; text-transform: uppercase; letter-spacing: .04em; }
   .col h2 .cap { font-weight: 400; }
@@ -296,7 +296,10 @@
   $("board").onchange = (e) => { boardId = e.target.value; source = "all"; selected = null; drawSources(); drawGrid(); drawDetail(); };
 
   document.addEventListener("keydown", (e) => {
-    if ($("newdialog").open) return;
+    if ($("newdialog").open) {
+      if (e.key === "Escape") $("newdialog").close();
+      return;
+    }
     const tag = document.activeElement.tagName;
     if ((e.key === "n" || e.key === "N") && tag !== "INPUT" && tag !== "SELECT" && tag !== "TEXTAREA") { window.openNew(); return; }
     if (e.key === "Escape") { select(null); return; }
