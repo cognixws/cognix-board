@@ -7,6 +7,9 @@
 <link rel="stylesheet" href="../__picode/tokens.css">
 <style>
   * { box-sizing: border-box; }
+  /* Follow the window material when the host relays it (glass ground from
+     the page sheet); cards and controls stay opaque (D4). */
+  body.pc-page { background: var(--pc-glass-ground, var(--pc-bg)); }
   .wrap { max-width: 1480px; margin: 0 auto; }
   .head { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
   .head h1 { font-size: var(--pc-fs-title); font-weight: 600; margin: 0 8px 0 0; }
@@ -128,8 +131,8 @@
   const leaseExpired = (a) => a && a.leaseUntil < new Date().toISOString();
   const wip = () => (data && data.wip_limit) || 2;
 
-  function board() { return data.boards[boardId]; }
-  function cards() { return Object.values(board().cards); }
+  function board() { return data && data.boards ? data.boards[boardId] : null; }
+  function cards() { const b = board(); return b ? Object.values(b.cards) : []; }
   function sources() {
     const set = new Set(cards().map((c) => c.source ? c.source.split(":")[0] : "local"));
     return ["all", ...[...set].filter((k) => k !== "local")];

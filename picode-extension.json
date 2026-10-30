@@ -2,7 +2,7 @@
   "id": "picode-board",
   "name": "Board",
   "icon": "icons/board.svg",
-  "version": "0.1.1",
+  "version": "0.2.0",
   "apiVersion": 16,
   "publisher": "COGNIX[WS]",
   "description": "A work queue operated by agents: boards, cards, atomic claims with leases, column rules and provider sync. Reference scaffold for the board project.",
