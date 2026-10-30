@@ -60,7 +60,7 @@ function hostTLSOptions() {
   return { rejectUnauthorized: false };
 }
 
-function hostCall(path) {
+function hostCall(path, { method = "GET", body } = {}) {
   const base = process.env.PICODE_URL;
   const token = process.env.PICODE_EXT_TOKEN;
   if (!base || !token) return Promise.resolve({ values: {}, secrets: {} });
@@ -74,20 +74,22 @@ function hostCall(path) {
   return new Promise((resolve, reject) => {
     const req = doRequest(url, {
       ...tls,
-      headers: { "X-PiCode-Extension-Token": token },
+      method,
+      headers: { ...(body ? { "content-type": "application/json" } : {}), "X-PiCode-Extension-Token": token },
     }, (res) => {
       let data = "";
       res.on("data", (c) => { data += c; });
       res.on("end", () => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error(`settings answered ${res.statusCode}`));
+          reject(new Error(`${method} ${path} answered ${res.statusCode}: ${data.slice(0, 200)}`));
           return;
         }
         try { resolve(JSON.parse(data)); }
-        catch (e) { reject(new Error(`bad settings JSON: ${e.message}`)); }
+        catch (e) { reject(new Error(`bad JSON from ${path}: ${e.message}`)); }
       });
     });
     req.on("error", reject);
+    if (body) req.write(JSON.stringify(body));
     req.end();
   });
 }
@@ -217,6 +219,41 @@ export function createHandler(deps = {}) {
   };
 }
 
+const DISPATCH_EVERY_MS = 60 * 1000;
+
+// Cards that entered ready go to the host once per card, marked by the
+// card's own history so a restart cannot double-dispatch. A card the owner
+// moved out of ready before the tick dispatches when it is ready again;
+// that is the rule the column exists for.
+async function dispatchPass() {
+  const store = load(dataDir);
+  const board = store.boards?.main;
+  if (!board) return;
+  const settings = await hostSettings().catch(() => null);
+  const template = String(settings?.values?.dispatch_template ?? "").trim();
+  if (!template) return;
+  const workspaces = await hostCall("/api/ext/v1/workspaces").catch(() => null);
+  const workspaceId = workspaces?.workspaces?.[0]?.id;
+  if (!workspaceId) return;
+  const by = process.env.PICODE_EXT_ID ?? "picode-board";
+  for (const card of Object.values(board.cards)) {
+    if (card.column !== "ready" || (card.history ?? []).some((h) => typeof h.event === "string" && h.event.startsWith("dispatch:"))) continue;
+    try {
+      const out = await hostCall("/api/ext/v1/board/dispatch", {
+        method: "POST",
+        body: { board: board.id, card: card.id, title: card.title, brief: card.body ?? "", template, workspaceId },
+      });
+      const st = out.dispatch?.status;
+      const agent = out.dispatch?.agentId;
+      card.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval" });
+      save(dataDir, store);
+    } catch (e) {
+      console.log(`picode-board: dispatch of ${card.id} failed: ${e.message}`);
+      return; // a refused call must not spam the loop; the next pass retries
+    }
+  }
+}
+
 const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];
 if (isMain || !process.argv[1]) {
   const server = createServer(createHandler());
@@ -228,6 +265,9 @@ if (isMain || !process.argv[1]) {
 
   const timer = setInterval(() => { syncTick().catch(() => {}); }, SYNC_EVERY_MS);
   timer.unref();
+  const dispatchTimer = setInterval(() => { dispatchPass().catch(() => {}); }, DISPATCH_EVERY_MS);
+  dispatchTimer.unref();
+  dispatchPass().catch(() => {});
 }
 
 export { COLUMNS };
