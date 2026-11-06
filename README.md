@@ -1,4 +1,4 @@
-# picode-board
+# board
 
 Reference extension for the board project: a work queue operated by agents.
 Boards, cards, atomic claims with leases, column rules and a provider sync
@@ -48,7 +48,7 @@ loopback-open like `/status`.
 
 ## Try it
 
-Install from `examples/extensions/picode-board` through Extensions, enable
+Install from `examples/extensions/board` through Extensions, enable
 the board capability for an agent, and call the tools from that agent. The
 process log shows the store path and that no providers are configured yet.
 

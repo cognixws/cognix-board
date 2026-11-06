@@ -1,4 +1,4 @@
-// Provider tests: node --test examples/extensions/picode-board/github.test.mjs
+// Provider tests: node --test examples/extensions/board/github.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
@@ -38,7 +38,7 @@ test("fetchIssues skips pull requests and follows Link next", async () => {
     httpsGet: async (url, headers) => {
       calls.push(url);
       assert.equal(headers.authorization, "Bearer tok");
-      assert.equal(headers["user-agent"], "picode-board");
+      assert.equal(headers["user-agent"], "board");
       if (calls.length === 1) {
         return { status: 200, headers: { link: `<https://h/page2>; rel="next"` }, body: JSON.stringify([issue(1), { ...issue(2), pull_request: {} }]) };
       }

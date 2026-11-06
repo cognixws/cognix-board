@@ -1,4 +1,4 @@
-// picode-board domain rules: one authority shared by the agent executor
+// board domain rules: one authority shared by the agent executor
 // (execute.mjs) and the page process (process.mjs), so a move made from the
 // page obeys the same columns, leases, WIP cap and merge rule as a tool call.
 // Ops mutate the store in place and throw Error with the user-facing message

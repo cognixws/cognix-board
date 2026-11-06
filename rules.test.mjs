@@ -1,4 +1,4 @@
-// Board rules and page endpoints: node --test examples/extensions/picode-board/rules.test.mjs
+// Board rules and page endpoints: node --test examples/extensions/board/rules.test.mjs
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -149,7 +149,7 @@ test("writes demand the proxy secret when one is set", async (t) => {
 test("GET /status still answers and unknown paths 404", async (t) => {
   const { server, url } = await withServer(t, "");
   const s = await (await fetch(new URL("/status", url))).json();
-  assert.equal(s.id, "picode-board");
+  assert.equal(s.id, "board");
   assert.equal((await fetch(new URL("/nope", url))).status, 404);
 });
 

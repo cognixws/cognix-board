@@ -1,5 +1,6 @@
 {
-  "id": "picode-board",
+  "id": "board",
+  "formerly": ["picode-board"],
   "name": "Board",
   "permissions": [
     "board:read",

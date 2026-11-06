@@ -1,4 +1,4 @@
-// picode-board GitHub Issues provider: fetch issues, upsert cards by
+// board GitHub Issues provider: fetch issues, upsert cards by
 // external id, mirror agent notes back as issue comments. No PiCode
 // imports: the store shape is the boards.json contract execute.mjs owns.
 //
@@ -92,7 +92,7 @@ function nextLink(link) {
 export async function fetchIssues({ repo, token, apiBase = "https://api.github.com" }, http = { httpsGet }) {
   const headers = {
     "accept": "application/vnd.github+json",
-    "user-agent": "picode-board",
+    "user-agent": "board",
     "authorization": `Bearer ${token}`,
   };
   let url = `${apiBase}/repos/${repo}/issues?state=all&per_page=100`;
@@ -211,7 +211,7 @@ export function mirrorText(card, ev) {
 // note up on the next tick.
 export async function mirrorNotes(store, pending, http = { httpsPost }, apiBase = "https://api.github.com", token = "") {
   let mirrored = 0;
-  const headers = { "accept": "application/vnd.github+json", "user-agent": "picode-board", "authorization": `Bearer ${token}` };
+  const headers = { "accept": "application/vnd.github+json", "user-agent": "board", "authorization": `Bearer ${token}` };
   for (const { card, ev, repo, number } of pending) {
     const res = await http.httpsPost(`${apiBase}/repos/${repo}/issues/${number}/comments`, headers, { body: mirrorText(card, ev) });
     if (res.status < 200 || res.status >= 300) break;

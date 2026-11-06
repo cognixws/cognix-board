@@ -1,4 +1,4 @@
-// picode-board executor: one domain implementation, no PiCode imports.
+// board executor: one domain implementation, no PiCode imports.
 // Reads the call on stdin, answers on stdout. State lives in the
 // extension's own data dir (context.dataDir/boards.json), written atomically.
 // The domain rules live in rules.mjs, shared with the page's process.

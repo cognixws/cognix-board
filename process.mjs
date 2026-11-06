@@ -1,4 +1,4 @@
-// picode-board background process: GitHub Issues provider, the status
+// board background process: GitHub Issues provider, the status
 // endpoint and the live page's read/write endpoints. Each tick reads its
 // settings through PiCode's Host API (GET /api/ext/v1/settings with the
 // extension token), syncs the configured repo, and mirrors fresh notes back
@@ -174,7 +174,7 @@ export function createHandler(deps = {}) {
       const store = load(dirs.dataDir);
       const boards = Object.values(store.boards ?? {});
       const cards = boards.reduce((n, b) => n + Object.keys(b.cards ?? {}).length, 0);
-      json(res, 200, { id: process.env.PICODE_EXT_ID ?? "picode-board", boards: boards.length, cards, ...status, hostTLS });
+      json(res, 200, { id: process.env.PICODE_EXT_ID ?? "board", boards: boards.length, cards, ...status, hostTLS });
       return;
     }
     if (req.method === "GET" && url.pathname === "/board") {
@@ -235,7 +235,7 @@ async function dispatchPass() {
   const workspaces = await hostCall("/api/ext/v1/workspaces").catch(() => null);
   const workspaceId = workspaces?.workspaces?.[0]?.id;
   if (!workspaceId) return;
-  const by = process.env.PICODE_EXT_ID ?? "picode-board";
+  const by = process.env.PICODE_EXT_ID ?? "board";
   for (const card of Object.values(board.cards)) {
     if (card.column !== "ready" || (card.history ?? []).some((h) => typeof h.event === "string" && h.event.startsWith("dispatch:"))) continue;
     try {
@@ -248,7 +248,7 @@ async function dispatchPass() {
       card.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval" });
       save(dataDir, store);
     } catch (e) {
-      console.log(`picode-board: dispatch of ${card.id} failed: ${e.message}`);
+      console.log(`board: dispatch of ${card.id} failed: ${e.message}`);
       return; // a refused call must not spam the loop; the next pass retries
     }
   }
@@ -259,7 +259,7 @@ if (isMain || !process.argv[1]) {
   const server = createServer(createHandler());
   server.listen(port, "127.0.0.1", () => {
     syncTick().then((s) => {
-      console.log(`picode-board: store at ${join(dataDir, "boards.json")}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host: ${process.env.PICODE_URL?.startsWith("http:") ? "http" : hostTLS.verified ? `tls verified (${hostTLS.how})` : "tls unverified"}`);
+      console.log(`board: store at ${join(dataDir, "boards.json")}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host: ${process.env.PICODE_URL?.startsWith("http:") ? "http" : hostTLS.verified ? `tls verified (${hostTLS.how})` : "tls unverified"}`);
     });
   });
 
