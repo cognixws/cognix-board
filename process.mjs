@@ -29,8 +29,8 @@ let cachedWipLimit = 2; // refreshed each tick from the settings; the page reads
 
 // The daemon hands PICODE_URL and, on HTTPS, PICODE_CA_FILE — the anchor
 // that validates its certificate — so the Host API call verifies properly.
-// Without a CA on the env (an older daemon), fall back to the mkcert root
-// in its usual places, and verify nothing as the last resort — but only for
+// Without a CA on the env, fall back to the local certificate authority's
+// root in the data dir, and verify nothing as the last resort — but only for
 // this loopback call (api.github.com keeps full verification). The token
 // header still authenticates, and loopback forgery already owns the box.
 const hostTLS = { verified: false, how: "none" };
@@ -44,10 +44,7 @@ function hostTLSOptions() {
       return { ca };
     } catch { /* fall through to the known places */ }
   }
-  const cands = [];
-  if (process.env.MKCERT_CAROOT) cands.push(join(process.env.MKCERT_CAROOT, "rootCA.pem"));
-  cands.push(join(homedir(), ".local", "share", "mkcert", "rootCA.pem"));
-  cands.push(join(homedir(), ".mkcert", "rootCA.pem"));
+  const cands = [join(process.env.PICODE_DATA || join(homedir(), ".picode"), "ca", "root.pem")];
   for (const f of cands) {
     try {
       const ca = readFileSync(f);
