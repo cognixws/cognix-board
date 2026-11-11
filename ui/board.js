@@ -141,9 +141,9 @@ function needs() {
   for (const c of cards()) {
     const a = agentOf(c);
     if (c.column === "blocked" && isDecision(c)) out.push({ id: c.id, order: 0, why: "Waiting for your decision", who: `<span>${esc(liveNote(c) || "The options are in the card")}</span>`, btn: "Decide", act: "decide" });
-    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Approve to start", who: "<span>The request is in your Inbox</span>" });
+    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: "<span>The request is in your Inbox</span>" });
     else if (c.column === "doing" && c.assignee && !leaseOK(c)) out.push({ id: c.id, order: 4, why: "Claim expired", who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
-    else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: `${a.name} is asking`, who: `${mark(a)}<span>Answer in ${esc(a.name)}'s terminal</span>` });
+    else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: "Asking you", who: `${mark(a)}<span>Answer in ${esc(a.name)}'s terminal</span>` });
     else if (c.column === "review") out.push({ id: c.id, order: 3, why: "Ready for review", who: a ? `${mark(a)}<span>${esc(a.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" });
   }
   return out.sort((x, y) => x.order - y.order);
@@ -160,20 +160,26 @@ function ringHTML(c) {
   const f = total > 0 ? Math.max(0, Math.min(1, left / total)) : 0, C = 2 * Math.PI * 6;
   return `<svg class="bd-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="bg" cx="8" cy="8" r="6"/><circle class="fg" cx="8" cy="8" r="6" stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}"/></svg>`;
 }
+// Labels show whole or fold into "+N": the narrowest card leaves about
+// 118 px beside the id, and a cut label says nothing.
 function chipsHTML(c) {
   const l = labels(c);
   if (!l.length) return "<span></span>";
-  return `<span class="bd-chips">${l.slice(0, 2).map((x) => `<span class="bd-chip">${esc(x)}</span>`).join("")}${l.length > 2 ? `<span class="bd-chip">+${l.length - 2}</span>` : ""}</span>`;
+  const width = (t) => 16 + 6.2 * t.length + 4;
+  let used = 0, n = 0;
+  while (n < l.length && used + width(l[n]) <= 118 - (n < l.length - 1 ? 30 : 0)) { used += width(l[n]); n += 1; }
+  if (!n) n = 1;
+  return `<span class="bd-chips">${l.slice(0, n).map((x) => `<span class="bd-chip">${esc(x)}</span>`).join("")}${l.length > n ? `<span class="bd-chip">+${l.length - n}</span>` : ""}</span>`;
 }
 function stateHTML(s, withTime = true) {
   return `<span class="bd-state ${s.cls}"><i class="bd-dot"></i><span>${esc(s.word)}</span>${withTime && s.time ? `<em>${esc(s.time)}</em>` : ""}</span>`;
 }
 function whoHTML(a) {
-  return `<span class="bd-who">${mark(a)}<span>${esc(a.name)}</span>${a.cliName ? `<small>${esc(a.cliName)}</small>` : ""}</span>`;
+  return `<span class="bd-who">${mark(a)}<span class="bd-who-name">${esc(a.name)}</span>${a.cliName ? `<span class="bd-who-cli" data-audit-ok="clipped-text: the CLI name shows whole or not at all">\u200b<small>${esc(a.cliName)}</small></span>` : ""}</span>`;
 }
 function cardHTML(c) {
-  const s = stateOf(c), a = agentOf(c), open = S.open === c.id;
-  const note = a && !failed && a.state !== "needs-you" && (c.column === "review" || (c.column === "doing" && leaseOK(c))) ? liveNote(c) : null;
+  const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
+  const note = a && a.state !== "needs-you" && (c.column === "review" || (c.column === "doing" && leaseOK(c))) ? liveNote(c) : null;
   const top = `<div class="bd-card-top">${s ? stateHTML(s) : chipsHTML(c)}<span class="bd-card-meta"><span class="bd-id">${esc(label(c))}</span>${priHTML(c)}</span></div>`;
   let foot = "";
   if (a) {
@@ -213,7 +219,8 @@ function laneHTML(st, list, current) {
   const firstOther = STAGES.find((s) => s.id !== st && inStage(s.id).length);
   const note = list.length ? "" : `<div class="bd-lane-note"><span>Nothing here right now.</span>${firstOther && isNarrow() ? `<button class="bd-link" type="button" data-act="tab" data-stage="${firstOther.id}">Show ${firstOther.name}</button>` : ""}</div>`;
   const inner = st === "done" && list.length ? `<div class="bd-panel" style="grid-column:1/-1">${list.map(doneRowHTML).join("")}</div>` : list.map(cardHTML).join("");
-  return `<section class="bd-lane ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st, list.length)}</h2><div class="bd-lane-body" data-keep="lane-${st}">${inner}${note}</div></section>`;
+  const grow = st === "done" ? 1 : Math.min(4, Math.ceil(list.length / 6));
+  return `<section class="bd-lane ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"${grow > 1 ? ` style="flex-grow:${grow}"` : ""}><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st, list.length)}</h2><div class="bd-lane-body" data-keep="lane-${st}">${inner}${note}</div></section>`;
 }
 function railHTML(st, n) {
   return `<button class="bd-rail" type="button" data-rail="${st}" data-stage="${st}" aria-label="${n ? `Open ${stageName(st)}, ${n} cards` : `Open ${stageName(st)}, empty`}">${glyph(st)}<span class="bd-rail-name">${stageName(st)}</span>${n ? `<span class="bd-rail-count">${n}</span>` : ""}<span class="bd-rail-drop">Drop in ${stageName(st)}</span></button>`;
@@ -222,7 +229,7 @@ function railHTML(st, n) {
 function boardHTML() {
   if (!D) {
     if (!proc) return `<div class="bd-board"><div class="bd-empty"><h2>Board opens inside COGNIX[WS]</h2><p>This page reads its cards through the app, so it has nothing to show when it is opened on its own.</p></div></div>`;
-    if (fails >= 2) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't answering</h2><p>Its background process hasn't answered since this page opened, so there are no cards to show yet.</p><button class="bd-btn" type="button" data-act="retry">Try again</button></div></div>`;
+    if (fails >= 2) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't answering</h2><p>The part of Board that keeps the cards isn't running, so there is nothing to show yet.</p><button class="bd-btn" type="button" data-act="retry">Try again</button></div></div>`;
     const sk = (h) => `<span class="bd-sk" style="height:${h}px"></span>`;
     return `<div class="bd-board" aria-busy="true">${STAGES.map((s, i) => `<section class="bd-lane ${i === 2 ? "is-current" : ""}"><h2 class="bd-lane-head">${glyph(s.id)}<span>${s.name}</span></h2><div class="bd-lane-body">${sk(92)}${i % 2 ? sk(116) : sk(72)}</div></section>`).join("")}</div>`;
   }
@@ -238,7 +245,7 @@ function boardHTML() {
     const chips = STAGES.filter((s) => s.id !== "done").map((s) => railHTML(s.id, 0)).join("");
     return `<div class="bd-board is-idle" id="bd-board" data-keep="board"><div class="bd-queue"><div class="bd-chiprow">${chips}</div><div class="bd-empty is-left"><h2>Nothing in the queue</h2><p>${done.length === 1 ? "The only card is done" : `All ${done.length} cards are done`}, so no agent has work to pick up.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>${laneHTML("done", done, false)}</div>`;
   }
-  let html = "", run = [];
+  let html = narrow && act === 0 && !S.q && current === "done" ? `<div class="bd-empty is-left is-top"><h2>Nothing in the queue</h2><p>${inStage("done").length === 1 ? "The only card is done" : `All ${inStage("done").length} cards are done`}, so no agent has work to pick up.</p></div>` : "", run = [];
   const flush = () => { if (run.length) { html += `<div class="bd-cluster">${run.join("")}</div>`; run = []; } };
   for (const { id: st } of STAGES) {
     const list = inStage(st);
@@ -261,7 +268,7 @@ function liveHTML() {
   const done = cards().filter((c) => c.column === "done").length;
   const bits = [];
   if (n) bits.push(`<span><i class="bd-live-dot"></i><b>${n}</b>need${n === 1 ? "s" : ""} you</span>`);
-  if (working.length) bits.push(`<span>${working.map((c) => mark(agentOf(c))).join("")}<b>${working.length}</b>working</span>`);
+  if (working.length) bits.push(`<span><i class="bd-live-dot is-run"></i>${working.map((c) => mark(agentOf(c))).join("")}<b>${working.length}</b>working</span>`);
   if (ready) bits.push(`<span><b>${ready}</b>ready</span>`);
   if (!n && !working.length && !ready) bits.push(`<span><b>${done}</b>done</span>`);
   return bits.join("");
@@ -274,19 +281,19 @@ function syncChip() {
   const name = g.repo ? `<span>${esc(g.repo)}</span>` : "<span>GitHub</span>";
   if (failed) return `<span class="bd-sync">${GH}${name}</span>`;
   const ok = g.state === "ok";
-  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="sync" aria-haspopup="dialog" aria-expanded="${S.syncOpen}">${GH}${name}<i class="bd-sync-dot"></i><span>${ok ? (g.lastOk ? ago(g.lastOk) : "Waiting for the first sync") : "Sync stopped"}</span></button>`;
+  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="sync" aria-haspopup="dialog" aria-expanded="${S.syncOpen}">${GH}${name}${ok ? "" : '<i class="bd-sync-dot"></i>'}<span>${ok ? (g.lastOk ? ago(g.lastOk) : "Waiting for the first sync") : g.why === "settings" ? "Sync paused" : g.why === "token" ? "Sync stopped" : "Trying again"}</span></button>`;
 }
 // Why the sync stopped, as the one sentence the banner and the popover share.
 function syncWhy(g) {
-  if (g.why === "settings") return "Board can't open its saved settings on this computer, so GitHub sync is off until that is fixed in Extensions, under Board.";
-  if (g.why === "token") return "GitHub refused the saved token, so new issues aren't arriving until a new one is entered in Extensions, under Board.";
-  return "GitHub didn't answer the last sync, so new issues may be missing until the next try, at most 5 minutes away.";
+  if (g.why === "settings") return "COGNIX[WS] couldn't open the settings saved for Board, so GitHub sync is paused. Open Extensions, then Board, to check them.";
+  if (g.why === "token") return "GitHub refused the saved access token, so new issues aren't arriving. Enter a new token in Extensions, under Board.";
+  return "The last sync failed, so new issues may be missing. Board tries again within 5 minutes.";
 }
 function bannerHTML() {
   if (!D) return "";
-  if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("alert")}<div class="bd-banner-text"><b>Board stopped running on this computer</b><span>These cards are from ${ago(lastGoodAt)}, and changes won't save until it runs again.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
+  if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("alert")}<div class="bd-banner-text"><b>Board stopped running on this computer</b><span>These cards were read ${ago(lastGoodAt)}, and changes won't save until it runs again.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
   const g = gh();
-  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : "GitHub sync stopped"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : ""}</div>`;
+  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : ""}</div>`;
   return "";
 }
 function needsHTML() {
@@ -299,7 +306,7 @@ function needsHTML() {
     : `<h2 class="bd-sechead"><i></i>Needs you<span>${list.length}</span></h2>`;
   const rows = list.map((n) => {
     const c = byId(n.id);
-    return `<div class="bd-need" data-card="${esc(c.id)}"><p class="bd-need-why"><i></i>${esc(n.why)}</p><p class="bd-need-title">${esc(c.title)}</p><p class="bd-need-who">${n.who}</p>${n.btn && !failed ? `<button class="bd-btn" type="button" data-act="${n.act}" data-id="${esc(c.id)}">${esc(n.btn)}</button>` : "<span></span>"}</div>`;
+    return `<div class="bd-need" data-card="${esc(c.id)}"><p class="bd-need-why"><i></i>${esc(n.why)}</p><p class="bd-need-title">${esc(c.title)}</p><p class="bd-need-who ${n.btn && !failed ? "" : "is-wide"}">${n.who}</p>${n.btn && !failed ? `<button class="bd-btn" type="button" data-act="${n.act}" data-id="${esc(c.id)}">${esc(n.btn)}</button>` : ""}</div>`;
   }).join("");
   return `<section class="bd-needs" aria-label="Needs you">${head}${open ? `<div class="bd-panel">${rows}</div>` : ""}</section>`;
 }
@@ -349,7 +356,7 @@ function drawerHTML() {
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
   const src = url ? `<a class="bd-d-src" href="${esc(url)}">${GH}<span>${srcText}</span>${icon("out")}</a>` : `<span class="bd-d-src">${c.source ? GH : ""}<span>${srcText}</span></span>`;
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
-  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
 }
 function popHTML() {
   let out = "";
@@ -357,16 +364,16 @@ function popHTML() {
     const { x, y, kind } = S.ask, still = shown.ask ? "is-still" : "";
     const t = kind === "decide"
       ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
-      : ["Which merge shipped it?", "Done records the merge that delivered the card.", "merge a1b2c3d", "Mark done", "Merge reference"];
+      : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
     out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${t[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${t[0]}</h3><p>${t[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${t[2]}" aria-label="${t[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${t[3]}</button></div></div>`;
   }
   if (S.move) {
     const c = byId(S.move.id);
-    if (c) out += `<div class="bd-pop bd-menu ${shown.move ? "is-still" : ""}" role="menu" data-state="open" aria-label="Move to" style="left:${S.move.x}px;top:${S.move.y}px">${STAGES.map(({ id, name }, i) => `<button type="button" role="menuitem" data-act="moveto" data-stage="${id}" ${c.column === id ? 'aria-current="true"' : ""}>${glyph(id)}${name}<kbd>${i + 1}</kbd></button>`).join("")}</div>`;
+    if (c) out += `<div class="bd-pop bd-menu ${shown.move ? "is-still" : ""}" role="menu" data-state="open" aria-label="Move to" style="left:${S.move.x}px;top:${S.move.y}px"><p>Move ${esc(label(c))} to</p>${STAGES.map(({ id, name }, i) => `<button type="button" role="menuitem" data-act="moveto" data-stage="${id}" ${c.column === id ? 'aria-current="true"' : ""}>${glyph(id)}${name}<kbd>${i + 1}</kbd></button>`).join("")}</div>`;
   }
   if (S.syncOpen) {
     const g = gh(), ok = g.state === "ok";
-    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:24px;top:58px;width:300px"><h3>GitHub</h3><p>${ok ? "Issues become cards, and notes go back to the issue." : syncWhy(g)}</p><dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl>${g.why === "settings" || g.why === "token" ? "" : `<div class="bd-pop-row"><button class="bd-btn is-primary" type="button" data-act="syncnow">${icon("refresh")}Sync now</button></div>`}</div>`;
+    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:16px;top:52px;width:308px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl>${g.why === "settings" || g.why === "token" ? "" : `<div class="bd-pop-row"><button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button></div>`}</div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];
@@ -374,6 +381,14 @@ function popHTML() {
   }
   return out;
 }
+
+// What only the laid-out page knows: which lanes scroll, and whether lanes run past the right edge.
+function measure() {
+  root.querySelectorAll(".bd-lane-body").forEach((b) => b.classList.toggle("is-scroll", b.scrollHeight > b.clientHeight + 2));
+  const b = root.querySelector("#bd-board");
+  if (b) b.classList.toggle("is-wide", b.scrollWidth - b.clientWidth - b.scrollLeft > 8);
+}
+root.addEventListener("scroll", (e) => { if (e.target.id === "bd-board") measure(); }, true);
 
 let dirty = false;
 function render() {
@@ -391,15 +406,18 @@ function render() {
   const boards = D ? Object.values(D.boards || {}) : [];
   const pick = boards.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Board">${boards.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn is-primary ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}${needsHTML()}${narrow ? tabsHTML() : ""}${boardHTML()}${drawerHTML()}${popHTML()}${toast}`;
+  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
-  root.querySelectorAll(".bd-lane-body").forEach((b) => b.classList.toggle("is-scroll", b.scrollHeight > b.clientHeight + 2));
+  measure();
+  const tab = narrow ? root.querySelector('.bd-tab[aria-pressed="true"]') : null;
+  if (tab) { const row = tab.parentElement, over = tab.offsetLeft + tab.offsetWidth - row.clientWidth + 28; if (over > row.scrollLeft) row.scrollLeft = over; else if (tab.offsetLeft < row.scrollLeft) row.scrollLeft = tab.offsetLeft; }
   let target = null;
-  if (S.focusDrawer) target = root.querySelector("#bd-d-close");
+  if (S.focusDrawer) target = root.querySelector("#bd-drawer");
   else if (S.ask && (S.ask.focus || focusId === "bd-ask")) target = root.querySelector("#bd-ask");
   else if (S.move && S.move.focus) target = root.querySelector('.bd-menu button:not([aria-current="true"])');
   // The field or button that had the focus, when it is still there; else the card it came from.
@@ -455,7 +473,7 @@ function ask(kind, id, x, y) {
 const askDone = (id, x, y) => { const c = byId(id); if (c) ask(isDecision(c) ? "decide" : "merge", id, x, y); };
 function commitAsk() {
   const v = S.askText.trim(), { kind, id } = S.ask;
-  if (kind === "merge" && !MERGE_RE.test(v)) { S.askError = "Write it as merge and the revision, like merge a1b2c3d."; S.ask.focus = true; render(); return; }
+  if (kind === "merge" && !MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
   if (kind === "decide" && !v) { S.askError = "Write the answer first."; S.ask.focus = true; render(); return; }
   S.ask = null; S.focusCard = id;
   moveCard(id, "done", kind === "decide" ? "decided: " + v : v);
@@ -561,7 +579,7 @@ function act(name, el) {
     case "retry": refresh(true); break;
     case "undo": { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); } break; }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;
-    case "merge": case "decide": { const r = el.getBoundingClientRect(), p = at(r.left, r.bottom); askDone(id, p.x - 200, p.y + 6); break; }
+    case "merge": case "decide": { const r = el.getBoundingClientRect(), p = at(r.right, r.bottom); askDone(id, p.x - 300, p.y + 6); break; }
     case "ask-ok": commitAsk(); break;
     case "ask-cancel": S.ask = null; render(); break;
     case "step": {
@@ -667,8 +685,10 @@ document.addEventListener("keydown", (e) => {
   if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.focusDrawer = true; render(); return; }
   if ((e.key === "m" || e.key === "M") && cur && byId(cur.dataset.card) && !failed) {
     e.preventDefault();
-    const r = cur.getBoundingClientRect(), p = at(r.left, r.top);
-    S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, Math.min(root.clientWidth - 210, p.x + 16)), y: Math.max(16, Math.min(root.clientHeight - 240, p.y + 24)) };
+    // Beside the card, never on it: the person sees what is moving.
+    const r = cur.getBoundingClientRect(), p = at(r.right, r.top), W = 200, H = 262;
+    const x = p.x + 8 + W <= root.clientWidth - 16 ? p.x + 8 : at(r.left, 0).x - W - 8;
+    S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, p.y)) };
     S.ask = null; render(); return;
   }
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) || S.open) return;
@@ -719,7 +739,7 @@ let wasNarrow = isNarrow();
 new ResizeObserver(() => {
   const n = isNarrow();
   if (n !== wasNarrow) { wasNarrow = n; S.move = null; S.ask = null; render(); }
-  else root.querySelectorAll(".bd-lane-body").forEach((b) => b.classList.toggle("is-scroll", b.scrollHeight > b.clientHeight + 2));
+  else measure();
 }).observe(root);
 
 render();
