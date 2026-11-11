@@ -245,6 +245,25 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-empty.is-top { flex: none; padding: 4px 4px 12px; }
 .bd-empty.is-top p { margin-bottom: 0; }
 
+/* List view: the cards as lines grouped by stage. */
+.bd-seg.is-view button { padding: 0 10px; }
+.bd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 24px 24px; scrollbar-width: thin; }
+.bd-list-in { max-width: 1120px; }
+.bd-group { margin-bottom: 16px; }
+.bd-group-head { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; font-size: 14px; font-weight: 600; }
+.bd-group-head .bd-glyph { color: var(--bd-muted); }
+.bd-group-fold { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; margin-left: -10px; border-radius: 8px; color: var(--bd-muted); font-weight: 400; transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
+.bd-group-fold:hover { background: var(--bd-fill-2); color: var(--pc-text); }
+.bd-group-fold .bd-rail-go { margin-left: 0; }
+.bd-line { display: grid; grid-template-columns: 52px 196px minmax(0, 1fr) minmax(0, 220px); align-items: center; gap: 12px; min-height: 40px; padding: 4px 12px; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease); }
+.bd-line + .bd-line { border-top: 1px solid var(--bd-line); }
+.bd-line:hover, .bd-line.is-open { background: var(--bd-card-hover); }
+.bd-line.is-new { animation: bd-flash 1.2s var(--bd-ease); }
+.bd-line .bd-id { top: 0; }
+.bd-line-state { display: flex; min-width: 0; font-size: 12px; }
+.bd-line-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.bd-line .bd-who { font-size: 12px; }
+
 /* Drawer */
 .bd-scrim { position: absolute; inset: 0; z-index: 20; background: rgb(0 0 0 / .16); animation: bd-fade var(--bd-fast) var(--bd-ease); }
 .bd-drawer { position: absolute; top: 0; right: 0; bottom: 0; z-index: 30; width: 480px; max-width: 100%; display: flex; flex-direction: column; background: var(--pc-panel); border-left: 1px solid var(--pc-border-strong); box-shadow: -20px 0 48px rgb(0 0 0 / .4); animation: bd-in var(--bd-med) var(--bd-ease); }
@@ -332,6 +351,8 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 /* A mid-width page (the app with its Inspector open): the row keeps its
    four columns, the state column tightens and the title takes two lines. */
 @container bd (max-width: 960px) {
+  .bd-seg.is-view span { display: none; }
+  .bd-line { grid-template-columns: 48px 172px minmax(0, 1fr) minmax(0, 150px); }
   .bd-need { grid-template-columns: 172px minmax(0, 1.6fr) minmax(0, 1fr) 124px; gap: 12px; }
   .bd-need-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 }

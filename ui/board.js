@@ -34,6 +34,8 @@ const I = {
   out: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
 };
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -63,7 +65,7 @@ const pageState = await doors.use("state");
 const places = await doors.use("places");
 
 // What the person chose on this page, as opposed to D, what the store says.
-const S = { boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
+const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
   toast: null, ask: null, move: null, syncOpen: false, keysOpen: false, note: "", askText: "", askError: "",
   focusCard: null, focusDrawer: false, fresh: null };
 let D = null;            // the last good GET /board answer
@@ -291,6 +293,27 @@ function foldsFor(width) {
 }
 const foldSig = () => (D && !isNarrow() ? [...foldsFor(root.clientWidth)].join() : "");
 
+// The same cards as lines grouped by stage, for a backlog too long to read
+// as cards. A line carries what a card does, and opens the same drawer.
+function lineHTML(c) {
+  const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
+  const what = s ? stateHTML(s) : c.column === "done" ? doneHow(c) : chipsHTML(c);
+  return `<div class="bd-line ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}"><span class="bd-id">${esc(label(c))}</span><span class="bd-line-state">${what}</span><span class="bd-line-title">${esc(c.title)}</span>${a ? whoHTML(a) : "<span></span>"}</div>`;
+}
+function listHTML() {
+  const act = activeCount();
+  const groups = STAGES.map(({ id, name }) => {
+    const list = inStage(id);
+    if (!list.length) return "";
+    // Done stays folded while there is work, as on the board.
+    if (id === "done" && act > 0 && !S.doneOpen) return `<section class="bd-group" data-stage="done"><h2 class="bd-group-head"><button class="bd-group-fold" type="button" data-rail="done" aria-expanded="false" aria-label="Open Done, ${list.length} cards">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${icon("chev", "bd-rail-go")}</button></h2></section>`;
+    return `<section class="bd-group" data-stage="${id}" aria-label="${name}"><h2 class="bd-group-head">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${laneTail(id, list.length)}</h2><div class="bd-panel">${list.map(lineHTML).join("")}</div></section>`;
+  }).join("");
+  return `<div class="bd-list" id="bd-list" data-keep="list"><div class="bd-list-in">${groups}</div></div>`;
+}
+// The list is for a page wide enough for its columns, with work to list.
+const asList = () => S.view === "list" && !isNarrow() && !!D && activeCount() > 0 && cards().some(matches);
+
 function liveHTML() {
   if (!D) return fails >= 2 || !proc ? "" : `<span class="bd-sk" style="width:260px;height:18px;border-radius:6px"></span>`;
   if (!cards().length) return "";
@@ -436,7 +459,7 @@ function render() {
   const act = document.activeElement, inRoot = act && root.contains(act);
   const focusId = inRoot && act.id ? act.id : "";
   const caret = focusId && "selectionStart" in act ? [act.selectionStart, act.selectionEnd] : null;
-  const focusCard = S.focusCard || (inRoot && act.matches(".bd-card, .bd-row") ? act.dataset.card : null);
+  const focusCard = S.focusCard || (inRoot && act.matches(".bd-card, .bd-row, .bd-line") ? act.dataset.card : null);
   const scroll = {};
   root.querySelectorAll("[data-keep]").forEach((el) => { scroll[el.dataset.keep] = [el.scrollTop, el.scrollLeft]; });
 
@@ -445,9 +468,9 @@ function render() {
   const pick = boards.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Board">${boards.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
+  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
@@ -460,7 +483,7 @@ function render() {
   else if (S.move && S.move.focus) target = root.querySelector('.bd-menu button:not([aria-current="true"])');
   // The field or button that had the focus, when it is still there; else the card it came from.
   if (!target && focusId && !S.focusCard) target = root.querySelector("#" + CSS.escape(focusId));
-  if (!target && focusCard && !S.open && !S.move && !S.ask) { const k = CSS.escape(focusCard); target = root.querySelector(`.bd-card[data-card="${k}"], .bd-row[data-card="${k}"]`); }
+  if (!target && focusCard && !S.open && !S.move && !S.ask) { const k = CSS.escape(focusCard); target = root.querySelector(`.bd-card[data-card="${k}"], .bd-row[data-card="${k}"], .bd-line[data-card="${k}"]`); }
   if (target) {
     target.focus({ preventScroll: true });
     if (target.setSelectionRange && target.type !== "button") { const end = target.value.length, c = S.ask && S.ask.focus ? [end, end] : caret || [end, end]; try { target.setSelectionRange(c[0], c[1]); } catch { /* not a text field */ } }
@@ -614,6 +637,7 @@ function act(name, el) {
     case "clearq": S.q = ""; render(); break;
     case "tab": S.tab = el.dataset.stage; render(); break;
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
+    case "view": S.view = el.dataset.view === "list" ? "list" : "board"; S.move = null; if (pageState) pageState.set("view", S.view).catch(() => {}); render(); break;
     case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); else delete S.expanded[el.dataset.stage]; render(); break;
     case "sync": S.syncOpen = !S.syncOpen; S.keysOpen = false; render(); break;
     case "keys": S.keysOpen = !S.keysOpen; S.syncOpen = false; render(); break;
@@ -700,6 +724,8 @@ document.getElementById("bd-new-form").addEventListener("submit", async (e) => {
 
 /* ── Keyboard ─────────────────────────────────────────────── */
 function grid() {
+  const lines = [...root.querySelectorAll(".bd-line")];
+  if (lines.length) return [lines]; // the list is one column
   const cols = [];
   root.querySelectorAll(".bd-lane").forEach((l) => { const c = [...l.querySelectorAll(".bd-card, .bd-row")]; if (c.length) cols.push(c); });
   return cols;
@@ -727,14 +753,17 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "n" || e.key === "N") { e.preventDefault(); openNew(); return; }
   if (e.key === "/") { const q = root.querySelector("#bd-q"); if (q) { e.preventDefault(); q.focus(); } return; }
   if (e.key === "?") { e.preventDefault(); S.keysOpen = !S.keysOpen; S.syncOpen = false; render(); return; }
-  const cur = el.closest ? el.closest(".bd-card, .bd-row") : null;
+  const cur = el.closest ? el.closest(".bd-card, .bd-row, .bd-line") : null;
   if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.focusDrawer = true; render(); return; }
   if ((e.key === "m" || e.key === "M") && cur && byId(cur.dataset.card) && !failed) {
     e.preventDefault();
     // Beside the card, never on it: the person sees what is moving.
     const r = cur.getBoundingClientRect(), p = at(r.right, r.top), W = 200, H = 262;
-    const x = p.x + 8 + W <= root.clientWidth - 16 ? p.x + 8 : at(r.left, 0).x - W - 8;
-    S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, p.y)) };
+    // A line spans the page: the menu hangs under it, below its state.
+    const line = cur.classList.contains("bd-line");
+    const x = line ? at(r.left, 0).x + 64 : p.x + 8 + W <= root.clientWidth - 16 ? p.x + 8 : at(r.left, 0).x - W - 8;
+    const y = line ? at(0, r.bottom).y + 4 : p.y;
+    S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, y)) };
     S.ask = null; render(); return;
   }
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) || S.open) return;
@@ -756,6 +785,7 @@ function setDoneOpen(v) {
 }
 if (pageState) {
   try { const e = await pageState.get("done-open"); if (e && e.value === true) S.doneOpen = true; } catch { /* starts folded */ }
+  try { const e = await pageState.get("view"); if (e && e.value === "list") S.view = "list"; } catch { /* starts as the board */ }
 }
 
 let reading = false, again = false;
