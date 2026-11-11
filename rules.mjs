@@ -14,6 +14,34 @@ export const DECIDED_RE = /^decided:\s*\S+/;
 export const isDecision = (card) => (card.labels ?? []).includes("decision");
 export const storeFile = (dataDir) => join(dataDir, "boards.json");
 
+// Who controls cards. The setting `controllers` names agents by id, the one
+// thing a tool call carries about its caller (a name is not unique and the
+// tool cannot look one up). Empty means every agent, as before the setting
+// existed. Only a caller that passes the list is held to it: the tools do,
+// the page's process does not, so the person is never restricted.
+export const CONTROL_TOOLS = ["create", "move", "claim", "release"];
+const ASK = { create: "create the card", move: "move the card", claim: "put the card in Doing", release: "return the card to Ready" };
+
+export function parseControllers(value) {
+  return [...new Set(String(value ?? "").split(/[\s,;]+/).filter(Boolean))];
+}
+
+export function mayControl(controllers, agent) {
+  return !controllers?.length || controllers.includes(agent);
+}
+
+const named = (ids) => (ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`);
+
+// What an agent outside the list reads, on a refusal and under list and next.
+export function controlNote(controllers) {
+  return `Cards on this board are controlled by ${named(controllers)}. You can read them (list, next) and write a note on one (comment).`;
+}
+
+function control(tool, { agent, controllers }) {
+  if (mayControl(controllers, agent)) return;
+  throw new Error(`${controlNote(controllers)} Ask ${controllers.length < 2 ? "it" : "one of them"} or the person to ${ASK[tool]}.`);
+}
+
 export function load(dataDir) {
   mkdirSync(dataDir, { recursive: true });
   const file = storeFile(dataDir);
@@ -78,7 +106,9 @@ export const ops = {
       .sort((a, b) => (a.priority === b.priority ? a.id.localeCompare(b.id) : a.priority === "high" ? -1 : 1))[0] ?? null;
   },
 
-  claim(store, args, { agent, wipLimit, now }) {
+  claim(store, args, who) {
+    control("claim", who);
+    const { agent, wipLimit, now } = who;
     const { card } = requireCard(store, args);
     const minutes = Math.min(Math.max(Number(args.lease_min) || 45, 5), 240);
     if (leaseValid(card)) {
@@ -100,7 +130,9 @@ export const ops = {
     return card;
   },
 
-  release(store, args, { agent, now }) {
+  release(store, args, who) {
+    control("release", who);
+    const { agent, now } = who;
     const { card } = requireCard(store, args);
     card.assignee = null;
     card.column = "ready";
@@ -109,7 +141,9 @@ export const ops = {
     return card;
   },
 
-  move(store, args, { agent, now }) {
+  move(store, args, who) {
+    control("move", who);
+    const { agent, now } = who;
     const { card } = requireCard(store, args);
     if (!COLUMNS.includes(args.to)) throw new Error(`Unknown column ${args.to}: ${COLUMNS.join(", ")}.`);
     if (args.to === "done") {
@@ -133,7 +167,9 @@ export const ops = {
     return card;
   },
 
-  create(store, args, { agent, now }) {
+  create(store, args, who) {
+    control("create", who);
+    const { agent, now } = who;
     const { key } = boardOf(store, args.board);
     const target = store.boards[key] ?? (store.boards[key ?? "main"] = { id: key ?? "main", name: key ?? "main", cards: {}, seq: 0 });
     if (args.source) {

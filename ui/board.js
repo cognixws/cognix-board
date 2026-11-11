@@ -115,6 +115,15 @@ function agentById(id) {
   return { known: true, name: a.name || id, cli, cliName: (CLIS[cli] || [a.cli || ""])[0], state: a.state || "", running: !!a.running };
 }
 const agentOf = (c) => (c.assignee ? agentById(c.assignee.agent) : null);
+// The agents that control cards with the tools (setting `controllers`). The
+// person moves any card here, so the drawer says it of agents only, and only
+// on a board that names them.
+function controlLine() {
+  const names = (D && Array.isArray(D.controllers) ? D.controllers : []).map((id) => agentById(id).name);
+  if (!names.length) return "";
+  const list = names.length < 2 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
+  return `<p class="bd-d-trust" id="bd-control">Among agents, only ${esc(list)} ${names.length < 2 ? "moves" : "move"} cards.</p>`;
+}
 function mark(a) {
   if (MARKS.has(a.cli)) return `<span class="bd-tile" title="${esc(a.cliName)}"><img src="marks/${dark() ? "on-dark" : "on-light"}/${a.cli}.svg" alt=""></span>`;
   return `<span class="bd-tile is-text" title="${esc(a.cliName || "Agent")}" aria-hidden="true">${esc((CLIS[a.cli] || [0, ">_"])[1])}</span>`;
@@ -417,7 +426,7 @@ function drawerHTML() {
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
   const src = url ? `<a class="bd-d-src" href="${esc(url)}">${GH}<span>${srcText}</span>${icon("out")}</a>` : `<span class="bd-d-src">${c.source ? GH : ""}<span>${srcText}</span></span>`;
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
-  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
 }
 function popHTML() {
   let out = "";

@@ -22,6 +22,25 @@ another human, marked on every card you read.
 7. Done: `move` to `done` with `reason: merge <revision>`. Only an
    observed merge closes a card; your word alone never does.
 
+## A board with controllers
+
+The person can name the agents that control cards. `list` and `next` tell
+you when they have: the answer ends with who controls the board. If you are
+not one of them, `create`, `claim`, `move` and `release` are refused, and
+the loop above becomes:
+
+1. `list` or `next` to read the cards. Your task has a card; a controller
+   made it.
+2. Work, and `comment` on that card at each milestone, as above. The note
+   is how the controller and the person follow you.
+3. Ready to land, blocked, or in need of the person's decision: say so in
+   a `comment` (the branch and what to check, the reason, the question and
+   your recommendation), and tell a controller. A controller or the person
+   moves the card.
+
+Do not retry a refused call, and do not work around it. If you are a
+controller, the loop above is yours, for your cards and for the others'.
+
 ## One card per task
 
 | Field | What goes in it |

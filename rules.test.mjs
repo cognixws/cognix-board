@@ -5,8 +5,10 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { ops, load, save, COLUMNS } from "./rules.mjs";
-import { createHandler, agentsOnCards, githubView, dispatchWorkspace } from "./process.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { ops, load, save, parseControllers, mayControl, COLUMNS } from "./rules.mjs";
+import { createHandler, agentsOnCards, githubView, dispatchWorkspace, dispatchPass } from "./process.mjs";
 
 const NOW = "2026-10-29T12:00:00.000Z";
 const who = { agent: "tester", wipLimit: 2, now: NOW };
@@ -235,4 +237,159 @@ test("load repairs a corrupt store file", () => {
   const dir = mkdtempSync(join(tmpdir(), "board-test-"));
   writeFileSync(join(dir, "boards.json"), "{not json");
   assert.deepEqual(load(dir), { boards: {} });
+});
+
+// Who controls cards (setting `controllers`). One test per row of the table
+// in docs/plans/board-extension.md, slice S4:
+//
+//   caller                     tool                          list        outcome
+//   the person on the page     any write                     any         allowed
+//   any agent                  list, next, comment           any         allowed; list and next say who controls
+//   any agent                  create, move, claim, release  empty       allowed, as before the setting
+//   an agent on the list       create, move, claim, release  not empty   allowed
+//   an agent off the list      create, move, claim, release  not empty   refused, store untouched
+//   a holder off the list      claim (renew), release        not empty   refused
+//   an agent off the list      a decision card               not empty   refused
+//   the dispatch pass          files and marks a ready card  any         works
+const EXECUTE = fileURLToPath(new URL("./execute.mjs", import.meta.url));
+const BOSS = "admin-7be757ca9efe5c94", HAND = "worker-0a1b2c3d4e5f6a7b";
+
+// One real tool call: the request the host writes on the executor's stdin.
+function tool(dir, name, args, agent, controllers) {
+  const req = { protocol: "picode-tools/1", capability: "board", tool: name, arguments: args, context: { dataDir: dir, agent }, settings: controllers === undefined ? {} : { controllers } };
+  const run = spawnSync(process.execPath, [EXECUTE], { input: JSON.stringify(req), encoding: "utf8" });
+  const out = JSON.parse(run.stdout);
+  return { text: out.content[0].text, refused: !!out.isError, data: out.structuredContent };
+}
+const seeded = () => { const dir = mkdtempSync(join(tmpdir(), "board-test-")); save(dir, seed()); return dir; };
+const stored = (dir) => readFileSync(join(dir, "boards.json"), "utf8");
+
+test("the controllers setting reads ids apart by commas or spaces, once each", () => {
+  assert.deepEqual(parseControllers(` ${BOSS}, ${HAND}\n${BOSS} `), [BOSS, HAND]);
+  assert.deepEqual(parseControllers(""), []);
+  assert.deepEqual(parseControllers(undefined), []);
+  assert.equal(mayControl([], HAND), true);
+  assert.equal(mayControl([BOSS], HAND), false);
+  assert.equal(mayControl([BOSS], BOSS), true);
+});
+
+test("row: an empty list lets every agent create, claim, move and release, as before", () => {
+  for (const setting of [undefined, "", "  "]) {
+    const dir = seeded();
+    assert.equal(tool(dir, "create", { title: "new" }, HAND, setting).refused, false);
+    assert.equal(tool(dir, "claim", { card: "001" }, HAND, setting).refused, false);
+    assert.equal(tool(dir, "move", { card: "001", to: "review" }, HAND, setting).refused, false);
+    assert.equal(tool(dir, "release", { card: "001" }, HAND, setting).refused, false);
+    const list = tool(dir, "list", {}, HAND, setting);
+    assert.equal(list.data.control, undefined);
+    assert.doesNotMatch(list.text, /controlled by/);
+  }
+});
+
+test("row: an agent on the list creates, claims, moves and releases", () => {
+  const dir = seeded();
+  assert.equal(tool(dir, "create", { title: "new" }, BOSS, BOSS).text, "Created 004 in backlog.");
+  assert.match(tool(dir, "claim", { card: "001" }, BOSS, BOSS).text, /^Claimed 001/);
+  assert.equal(tool(dir, "move", { card: "001", to: "review" }, BOSS, BOSS).text, "Moved 001 to review.");
+  // A controller returns another agent's card to Ready.
+  assert.equal(tool(dir, "release", { card: "003" }, BOSS, `${HAND}, ${BOSS}`).text, "Released 003 to ready.");
+  assert.deepEqual(tool(dir, "list", {}, BOSS, BOSS).data.control, { controllers: [BOSS], you: true });
+});
+
+test("row: an agent off the list is refused create, claim, move and release, and the store is untouched", () => {
+  const dir = seeded();
+  const before = stored(dir);
+  const asks = { create: "create the card", claim: "put the card in Doing", move: "move the card", release: "return the card to Ready" };
+  const calls = { create: { title: "new" }, claim: { card: "001" }, move: { card: "001", to: "review" }, release: { card: "003" } };
+  for (const [name, args] of Object.entries(calls)) {
+    const out = tool(dir, name, args, HAND, BOSS);
+    assert.equal(out.refused, true, name);
+    assert.equal(out.text, `Cards on this board are controlled by ${BOSS}. You can read them (list, next) and write a note on one (comment). Ask it or the person to ${asks[name]}.`);
+  }
+  assert.equal(stored(dir), before);
+  // Several controllers are all named.
+  assert.match(tool(dir, "move", { card: "001", to: "review" }, HAND, `${BOSS}, other-1, other-2`).text, new RegExp(`controlled by ${BOSS}, other-1 and other-2\\. .* Ask one of them or the person to move the card\\.$`));
+  // The refusal comes first: an unknown card or a missing merge is not what the agent is told.
+  assert.match(tool(dir, "move", { card: "999", to: "done" }, HAND, BOSS).text, /^Cards on this board are controlled by/);
+  assert.equal(stored(dir), before);
+});
+
+test("row: a holder off the list can neither renew nor release its card", () => {
+  const dir = seeded(); // card 003 is held by a1, lease valid
+  const before = stored(dir);
+  assert.match(tool(dir, "claim", { card: "003", lease_min: 120 }, "a1", BOSS).text, /^Cards on this board are controlled by .* put the card in Doing\.$/);
+  assert.match(tool(dir, "release", { card: "003" }, "a1", BOSS).text, /return the card to Ready\.$/);
+  assert.equal(stored(dir), before);
+});
+
+test("row: an agent off the list cannot open a decision card; it notes instead", () => {
+  const dir = seeded();
+  const before = stored(dir);
+  assert.equal(tool(dir, "create", { title: "Ship on Friday?", labels: ["decision"] }, HAND, BOSS).refused, true);
+  assert.equal(tool(dir, "move", { card: "001", to: "blocked" }, HAND, BOSS).refused, true);
+  assert.equal(stored(dir), before);
+  assert.equal(tool(dir, "comment", { card: "001", text: "Needs a decision: ship on Friday?" }, HAND, BOSS).text, "Noted on 001.");
+});
+
+test("row: any agent reads and notes whatever the list says, and list and next say who controls", () => {
+  const dir = seeded();
+  const list = tool(dir, "list", { column: "ready" }, HAND, BOSS);
+  assert.equal(list.refused, false);
+  assert.equal(list.data.cards.length, 1);
+  assert.deepEqual(list.data.control, { controllers: [BOSS], you: false });
+  assert.match(list.text, new RegExp(`^001 \\[ready\\] first .*\\nCards on this board are controlled by ${BOSS}\\. You can read them \\(list, next\\) and write a note on one \\(comment\\)\\.$`));
+  const next = tool(dir, "next", {}, HAND, BOSS);
+  assert.equal(next.data.card.id, "001");
+  assert.match(next.text, /controlled by/);
+  assert.equal(tool(dir, "next", { labels: ["nope"] }, HAND, BOSS).text, `No ready card.\nCards on this board are controlled by ${BOSS}. You can read them (list, next) and write a note on one (comment).`);
+  const note = tool(dir, "comment", { card: "003", text: "Halfway." }, HAND, BOSS);
+  assert.equal(note.refused, false);
+  const last = JSON.parse(stored(dir)).boards.main.cards["003"].history.at(-1);
+  assert.deepEqual([last.by, last.event], [HAND, "note: Halfway."]);
+  // A controller's list carries no aside.
+  assert.doesNotMatch(tool(dir, "list", {}, BOSS, BOSS).text, /controlled by/);
+});
+
+test("row: the person on the page creates, moves, notes and releases whatever the list says", async (t) => {
+  const dir = seeded();
+  const all = { [BOSS]: { name: "admin", cli: "claude-code", state: "idle", running: true }, a1: { name: "Kepler", cli: "codex", state: "working", running: true }, x: { name: "Elsewhere", cli: "pi", state: "idle", running: true } };
+  const server = http.createServer(createHandler({ dataDir: dir, secret: "", onSync: async () => {}, agents: async () => all, controllers: () => [BOSS, "gone-1"] }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + server.address().port;
+  const post = async (path, body) => (await fetch(url + path, { method: "POST", body: JSON.stringify(body) })).status;
+  assert.equal(await post("/card", { title: "from the page" }), 200);
+  assert.equal(await post("/move", { card: "001", to: "doing" }), 200);
+  assert.equal(await post("/comment", { card: "001", text: "mine" }), 200);
+  assert.equal(await post("/release", { card: "003" }), 200);
+  const cards = JSON.parse(stored(dir)).boards.main.cards;
+  assert.deepEqual([cards["001"].column, cards["003"].column, cards["004"].title], ["doing", "ready", "from the page"]);
+  // The page learns who controls, with the names it can show.
+  const board = await (await fetch(url + "/board")).json();
+  assert.deepEqual(board.controllers, [BOSS, "gone-1"]);
+  // A controller is joined even when no card names it; a1 held 003 until the release above.
+  assert.deepEqual(Object.keys(board.agents), [BOSS]);
+});
+
+test("row: the dispatch pass files and marks a ready card whatever the list says", async () => {
+  for (const controllers of ["", BOSS]) {
+    const dir = seeded();
+    const asked = [];
+    const call = async (path, opts) => {
+      if (path === "/api/ext/v1/workspaces") return { workspaces: [{ id: "real", extensionOn: false }, { id: "smoke", extensionOn: true }] };
+      asked.push(opts.body);
+      return { dispatch: { status: "launched", agentId: HAND } };
+    };
+    await dispatchPass({ dataDir: dir, call, settings: async () => ({ values: { dispatch_template: "tpl-1", controllers } }) });
+    assert.deepEqual(asked.map((b) => [b.card, b.workspaceId, b.template]), [["001", "smoke", "tpl-1"]]);
+    const card = JSON.parse(stored(dir)).boards.main.cards["001"];
+    assert.equal(card.history.at(-1).event, `dispatch: launched ${HAND}`);
+    assert.equal(card.column, "ready");
+    // A second pass does not dispatch the card again.
+    await dispatchPass({ dataDir: dir, call, settings: async () => ({ values: { dispatch_template: "tpl-1", controllers } }) });
+    assert.equal(asked.length, 1);
+    // The agent it launched is an agent like any other: off the list it notes, on an open board it claims.
+    assert.equal(tool(dir, "claim", { card: "001" }, HAND, controllers).refused, controllers !== "");
+    assert.equal(tool(dir, "comment", { card: "001", text: "Started." }, HAND, controllers).refused, false);
+  }
 });

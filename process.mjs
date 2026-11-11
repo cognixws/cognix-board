@@ -13,7 +13,7 @@ import {
   parseRepo, parseApiBase, fetchIssues, syncStore, mirrorableNotes,
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
-import { load, save, ops, summary, COLUMNS } from "./rules.mjs";
+import { load, save, ops, summary, parseControllers, COLUMNS } from "./rules.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
@@ -26,6 +26,11 @@ const proxySecret = process.env.PICODE_EXT_PROXY_SECRET ?? "";
 
 const status = { providers: [], lastOk: null, lastError: null, lastErrorCode: null, lastTick: null };
 let cachedWipLimit = 2; // refreshed each tick from the settings; the page reads the cache
+// The agents that control cards with the tools (setting `controllers`), for
+// the page to name. The tools read the setting themselves on every call;
+// nothing this process writes is held to it: the person's moves on the page
+// and the dispatch pass go on whatever the list says.
+let cachedControllers = [];
 
 // The daemon hands PICODE_URL and, on HTTPS, PICODE_CA_FILE — the anchor
 // that validates its certificate — so the Host API call verifies properly.
@@ -94,6 +99,7 @@ function hostCall(path, { method = "GET", body } = {}) {
 async function hostSettings() {
   const settings = await hostCall("/api/ext/v1/settings");
   cachedWipLimit = Number(settings.values?.wip_limit) || 2;
+  cachedControllers = parseControllers(settings.values?.controllers);
   return settings;
 }
 
@@ -122,11 +128,12 @@ async function hostAgents(store) {
   return map;
 }
 
-// Only the agents a card names leave the process: the holder and whoever
-// wrote in its history.
-export function agentsOnCards(store, all) {
+// Only the agents the page names leave the process: a card's holder, whoever
+// wrote in its history, and the agents that control cards.
+export function agentsOnCards(store, all, controllers = []) {
   if (!all) return null;
   const out = {};
+  for (const id of controllers) if (all[id]) out[id] = all[id];
   for (const board of Object.values(store.boards ?? {})) {
     for (const card of Object.values(board.cards ?? {})) {
       const ids = [card.assignee?.agent, ...(card.history ?? []).map((h) => h.by)];
@@ -224,7 +231,7 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, controllers: deps.controllers ?? (() => cachedControllers) };
   return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/status") {
@@ -239,7 +246,8 @@ export function createHandler(deps = {}) {
       json(res, 200, {
         boards: store.boards ?? {}, sync: store.sync ?? {}, wip_limit: cachedWipLimit,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
-        github: githubView(store), agents: agentsOnCards(store, await dirs.agents(store)),
+        github: githubView(store), controllers: dirs.controllers(),
+        agents: agentsOnCards(store, await dirs.agents(store), dirs.controllers()),
       });
       return;
     }
@@ -285,14 +293,17 @@ export const dispatchWorkspace = (list) => (list ?? []).find((w) => w.extensionO
 // card's own history so a restart cannot double-dispatch. A card the owner
 // moved out of ready before the tick dispatches when it is ready again;
 // that is the rule the column exists for.
-async function dispatchPass() {
-  const store = load(dataDir);
+// It is the Board's own act, not a tool call: the list of agents that control
+// cards never applies to it.
+export async function dispatchPass(deps = {}) {
+  const dir = deps.dataDir ?? dataDir, call = deps.call ?? hostCall;
+  const store = load(dir);
   const board = store.boards?.main;
   if (!board) return;
-  const settings = await hostSettings().catch(() => null);
+  const settings = await (deps.settings ?? hostSettings)().catch(() => null);
   const template = String(settings?.values?.dispatch_template ?? "").trim();
   if (!template) return;
-  const workspaces = await hostCall("/api/ext/v1/workspaces").catch(() => null);
+  const workspaces = await call("/api/ext/v1/workspaces").catch(() => null);
   // Only a workspace the person switched the Board on in may receive an
   // agent; the first of the list could be any repository.
   const workspaceId = dispatchWorkspace(workspaces?.workspaces);
@@ -302,7 +313,7 @@ async function dispatchPass() {
     if (card.column !== "ready" || (card.history ?? []).some((h) => typeof h.event === "string" && h.event.startsWith("dispatch:"))) continue;
     let out;
     try {
-      out = await hostCall("/api/ext/v1/board/dispatch", {
+      out = await call("/api/ext/v1/board/dispatch", {
         method: "POST",
         body: { board: board.id, card: card.id, title: card.title, brief: card.body ?? "", template, workspaceId },
       });
@@ -314,12 +325,12 @@ async function dispatchPass() {
     const agent = out.dispatch?.agentId;
     // The host call took time: write on the store as it is now, so a move
     // or a note made meanwhile is not overwritten.
-    const fresh = load(dataDir);
+    const fresh = load(dir);
     const target = fresh.boards?.[board.id]?.cards?.[card.id];
     if (!target) continue;
     // The Inbox item is kept with the mark, so the page can open that very request.
     target.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval", ...(st !== "launched" && out.inbox ? { inbox: String(out.inbox) } : {}) });
-    save(dataDir, fresh);
+    save(dir, fresh);
   }
 }
 

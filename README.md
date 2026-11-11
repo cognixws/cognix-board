@@ -36,6 +36,12 @@ posted back as issue comments (`[board <id> · <agent>] …`) and flagged
 - Doing column capped at `wip_limit` (default 2).
 - `done` needs `reason: merge <revision>` — an observed merge closes cards. A card labelled `decision` closes with `decided: <answer>` instead.
 - `create` is idempotent per external source id.
+- `controllers` (agent ids, empty by default) names the agents that control
+  cards: only they `create`, `claim`, `move` and `release`; every other
+  agent keeps `list`, `next` and `comment`, and a refused call says who
+  controls the board. A call carries the agent's id, never its name, so the
+  setting takes ids. The person on the page and the dispatch pass are never
+  held to it.
 - Imported issue text is returned marked untrusted.
 
 ## The page and the tools share one rulebook
