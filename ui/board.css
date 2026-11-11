@@ -73,6 +73,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 
 /* Top of the page */
 .bd-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 20px 24px 16px; flex: none; min-height: 110px; }
+.bd-root.is-under .bd-top { box-shadow: 0 1px 0 var(--bd-line); }
 .bd-hero { min-width: 0; }
 .bd-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
 .bd-live { margin-top: 6px; min-height: 22px; font-size: 14px; color: var(--bd-muted); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
@@ -248,14 +249,18 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 /* List view: the cards as lines grouped by stage. */
 .bd-seg.is-view { border-color: var(--pc-border-strong); }
 .bd-seg.is-view button { padding: 0 10px; }
-.bd-list { flex: 1; min-height: 0; overflow-y: auto; padding: 2px 24px 24px; scrollbar-width: thin; }
+/* In List the page scrolls as one: Needs you goes up with the lines instead
+   of holding half the height over them. */
+.bd-main.is-list { display: flex; flex-direction: column; flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
+.bd-list { flex: none; padding: 2px 24px 24px; }
+.bd-group-head .bd-lane-tail { margin-left: 4px; }
 .bd-group { margin-bottom: 16px; }
 .bd-group-head { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; font-size: 14px; font-weight: 600; }
 .bd-group-head .bd-glyph { color: var(--bd-muted); }
 .bd-group-fold { display: inline-flex; align-items: center; gap: 8px; height: 34px; padding: 0 10px; margin-left: -10px; border-radius: 8px; color: var(--bd-muted); font-weight: 400; transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
 .bd-group-fold:hover { background: var(--bd-fill-2); color: var(--pc-text); }
 .bd-group-fold .bd-rail-go { margin-left: 0; }
-.bd-line { display: grid; grid-template-columns: 52px 196px minmax(0, 1fr) minmax(0, 220px); align-items: center; gap: 12px; min-height: 40px; padding: 4px 12px; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease); }
+.bd-line { display: grid; grid-template-columns: 52px 264px minmax(0, 1.5fr) minmax(0, 1fr); align-items: center; gap: 12px; min-height: 40px; padding: 4px 12px; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease); }
 .bd-line + .bd-line { border-top: 1px solid var(--bd-line); }
 .bd-line:hover { background: var(--bd-card-hover); }
 .bd-line.is-open { background: var(--bd-fill-3); }

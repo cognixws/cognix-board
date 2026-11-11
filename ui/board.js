@@ -319,11 +319,13 @@ const asList = () => S.view === "list" && !isNarrow() && !!D && activeCount() > 
 
 function liveHTML() {
   if (!D) return fails >= 2 || !proc ? "" : `<span class="bd-sk" style="width:260px;height:18px;border-radius:6px"></span>`;
-  if (!cards().length) return "";
+  // The summary counts what the filter leaves, like everything under it.
+  const seen = cards().filter(matches);
+  if (!seen.length) return "";
   const n = needs().filter((x) => matches(byId(x.id))).length;
-  const working = failed ? [] : cards().filter((c) => c.column === "doing" && leaseOK(c) && ["working", "compacting"].includes(agentOf(c).state));
-  const ready = cards().filter((c) => c.column === "ready").length;
-  const done = cards().filter((c) => c.column === "done").length;
+  const working = failed ? [] : seen.filter((c) => c.column === "doing" && leaseOK(c) && ["working", "compacting"].includes(agentOf(c).state));
+  const ready = seen.filter((c) => c.column === "ready").length;
+  const done = seen.filter((c) => c.column === "done").length;
   const bits = [];
   if (n) bits.push(`<span><i class="bd-live-dot"></i><b>${n}</b>need${n === 1 ? "s" : ""} you</span>`);
   if (working.length) bits.push(`<span><i class="bd-live-dot is-run"></i>${working.map((c) => mark(agentOf(c))).join("")}<b>${working.length}</b>working</span>`);
@@ -446,8 +448,11 @@ function measure() {
   root.querySelectorAll(".bd-lane-body").forEach((b) => b.classList.toggle("is-scroll", b.scrollHeight > b.clientHeight + 2));
   const b = root.querySelector("#bd-board");
   if (b) b.classList.toggle("is-wide", b.scrollWidth - b.clientWidth - b.scrollLeft > 8);
+  // Content has gone up under the title: a line under it says the page scrolled.
+  const m = root.querySelector(".bd-main");
+  root.classList.toggle("is-under", !!m && m.scrollTop > 2);
 }
-root.addEventListener("scroll", (e) => { if (e.target.id === "bd-board") measure(); }, true);
+root.addEventListener("scroll", (e) => { if (e.target.id === "bd-board" || (e.target.classList && e.target.classList.contains("bd-main"))) measure(); }, true);
 
 // The app keeps a page it is not showing: it then has no size, and anything
 // drawn would be laid out for a page zero wide. Nothing is drawn or read
@@ -473,7 +478,7 @@ function render() {
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
   const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
+  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
