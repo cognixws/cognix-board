@@ -33,6 +33,7 @@ const I = {
   x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   out: '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
   alert: '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
 };
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -145,7 +146,7 @@ function needs() {
   for (const c of cards()) {
     const a = agentOf(c);
     if (c.column === "blocked" && isDecision(c)) out.push({ id: c.id, order: 0, why: "Waiting for your decision", who: `<span>${esc(liveNote(c) || "The options are in the card")}</span>`, btn: "Decide", act: "decide" });
-    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: "<span>The request is in your Inbox</span>", btn: places ? "Open Inbox" : "", act: "inbox" });
+    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: `<span>${places ? "Approving starts an agent on this card" : "The request is in your Inbox"}</span>`, btn: places ? "Open Inbox" : "", act: "inbox" });
     else if (c.column === "doing" && c.assignee && !leaseOK(c)) out.push({ id: c.id, order: 4, why: "Claim expired", who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
     else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: "Asking you", who: `${mark(a)}<span>${places ? esc(a.name) + " is waiting for your answer" : "Answer in " + esc(a.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" });
     else if (c.column === "review") out.push({ id: c.id, order: 3, why: "Ready for review", who: a ? `${mark(a)}<span>${esc(a.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" });
@@ -214,9 +215,10 @@ function laneTail(st, n) {
     const cells = Array.from({ length: Math.max(limit, active) }, (_, i) => `<i class="${i < active ? "is-on" : ""}"></i>`).join("");
     return `<span class="bd-lane-tail ${active > limit ? "is-over" : ""}" title="Agents stop claiming cards at ${limit}. You can still move one here."><span class="bd-pips">${cells}</span>${limit} agents at most</span>`;
   }
-  if (st === "backlog" && !failed) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="new" aria-label="New card">${icon("plus")}</button></span>`;
+  const fold = S.expanded[st] && st !== "done" ? `<button class="bd-lane-add" type="button" data-act="collapse" data-stage="${st}" aria-label="Collapse ${stageName(st)}">${icon("x")}</button>` : "";
+  if (st === "backlog" && !failed) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="new" aria-label="New card">${icon("plus")}</button>${fold}</span>`;
   if (st === "done" && activeCount() > 0) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Collapse Done">${icon("x")}</button></span>`;
-  if (S.expanded[st] && st !== "done") return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="${st}" aria-label="Collapse ${stageName(st)}">${icon("x")}</button></span>`;
+  if (fold) return `<span class="bd-lane-tail">${fold}</span>`;
   return "";
 }
 function laneHTML(st, list, current) {
@@ -227,7 +229,7 @@ function laneHTML(st, list, current) {
   return `<section class="bd-lane ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"${grow > 1 ? ` style="flex-grow:${grow}"` : ""}><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st, list.length)}</h2><div class="bd-lane-body" data-keep="lane-${st}">${inner}${note}</div></section>`;
 }
 function railHTML(st, n) {
-  return `<button class="bd-rail" type="button" data-rail="${st}" data-stage="${st}" aria-label="${n ? `Open ${stageName(st)}, ${n} cards` : `Open ${stageName(st)}, empty`}">${glyph(st)}<span class="bd-rail-name">${stageName(st)}</span>${n ? `<span class="bd-rail-count">${n}</span>` : ""}<span class="bd-rail-drop">Drop in ${stageName(st)}</span></button>`;
+  return `<button class="bd-rail" type="button" data-rail="${st}" data-stage="${st}" aria-label="${n ? `Open ${stageName(st)}, ${n} cards` : `Open ${stageName(st)}, empty`}">${glyph(st)}<span class="bd-rail-name">${stageName(st)}</span>${n ? `<span class="bd-rail-count">${n}</span>` : ""}${icon("chev", "bd-rail-go")}<span class="bd-rail-drop">Drop in ${stageName(st)}</span></button>`;
 }
 
 function boardHTML() {
@@ -436,7 +438,7 @@ function render() {
   const pick = boards.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Board">${boards.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
   root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };

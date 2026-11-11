@@ -9,7 +9,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, six settings; asks for `agents:read` so a card shows its agent's name, CLI and state |
+| `picode-extension.json` | Manifest (apiVersion 22): `board` capability (7 tools), own page, background process, six settings; asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
 | `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |

@@ -162,6 +162,10 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-rail { height: 34px; display: flex; align-items: center; gap: 8px; padding: 0 10px; border-radius: 8px; color: var(--bd-muted); white-space: nowrap; transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
 .bd-rail:hover { background: var(--bd-fill-2); color: var(--pc-text); }
 .bd-rail-count { margin-left: 0; }
+/* A folded stage opens on a click: the chevron says so. */
+.bd-rail-go { width: 14px; height: 14px; margin-left: auto; transform: rotate(-90deg); opacity: .7; }
+.bd-rail:hover .bd-rail-go { opacity: 1; }
+.bd-board.is-dragging .bd-rail-go { display: none; }
 .bd-rail-drop { display: none; font-weight: 600; text-align: center; white-space: normal; }
 .bd-board.is-dragging .bd-cluster { align-self: stretch; gap: 8px; }
 .bd-board.is-dragging .bd-rail { flex: 1; height: auto; flex-direction: column; justify-content: center; padding: 10px; border: 1.5px dashed color-mix(in srgb, var(--pc-text) 34%, transparent); }
@@ -322,6 +326,13 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 
 /* Skeleton */
 .bd-sk { display: block; border-radius: 12px; background: var(--bd-fill-2); animation: bd-pulse 1.6s ease-in-out infinite; }
+
+/* A mid-width page (the app with its Inspector open): the row keeps its
+   four columns, the state column tightens and the title takes two lines. */
+@container bd (max-width: 960px) {
+  .bd-need { grid-template-columns: 172px minmax(0, 1.6fr) minmax(0, 1fr) 124px; gap: 12px; }
+  .bd-need-title { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+}
 
 /* Narrow panes and the phone */
 @container bd (max-width: 720px) {
