@@ -175,7 +175,7 @@ function stateHTML(s, withTime = true) {
   return `<span class="bd-state ${s.cls}"><i class="bd-dot"></i><span>${esc(s.word)}</span>${withTime && s.time ? `<em>${esc(s.time)}</em>` : ""}</span>`;
 }
 function whoHTML(a) {
-  return `<span class="bd-who">${mark(a)}<span class="bd-who-name">${esc(a.name)}</span>${a.cliName ? `<span class="bd-who-cli" data-audit-ok="clipped-text: the CLI name shows whole or not at all">\u200b<small>${esc(a.cliName)}</small></span>` : ""}</span>`;
+  return `<span class="bd-who" title="${esc(a.cliName ? a.name + ", " + a.cliName : a.name)}">${mark(a)}<span class="bd-who-name">${esc(a.name)}</span>${a.cliName ? `<span class="bd-who-cli" data-audit-ok="clipped-text: the CLI name shows whole or not at all">\u200b<small>${esc(a.cliName)}</small></span>` : ""}</span>`;
 }
 function cardHTML(c) {
   const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
@@ -373,7 +373,7 @@ function popHTML() {
   }
   if (S.syncOpen) {
     const g = gh(), ok = g.state === "ok";
-    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:16px;top:52px;width:308px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl>${g.why === "settings" || g.why === "token" ? "" : `<div class="bd-pop-row"><button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button></div>`}</div>`;
+    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:24px;top:50px;width:300px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl>${g.why === "settings" || g.why === "token" ? "" : `<div class="bd-pop-row"><button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button></div>`}</div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];

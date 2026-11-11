@@ -98,15 +98,20 @@ async function hostSettings() {
 }
 
 // The agents the cards name, by id: name, CLI and live state, read through
-// the Host API (agents:read) and kept for a few seconds so a page that polls
-// does not ask the host on every read. null means the host did not answer
-// or the permission is not granted yet; the page then shows the raw id.
-const AGENTS_TTL_MS = 4000;
+// the Host API (agents:read). The answer is kept so a page that polls every
+// 5 s does not make the host list its agents each time: a few seconds while
+// some card is held (the state on it is live), minutes when none is and only
+// the names in the histories matter. null means the host did not answer or
+// the permission is not granted yet; the page then shows the raw id.
+const AGENTS_LIVE_MS = 8000;
+const AGENTS_IDLE_MS = 5 * 60 * 1000;
 let agentsCache = { at: 0, map: null };
 
-async function hostAgents() {
+const anyHeld = (store) => Object.values(store.boards ?? {}).some((b) => Object.values(b.cards ?? {}).some((c) => c.assignee));
+
+async function hostAgents(store) {
   if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return null;
-  if (Date.now() - agentsCache.at < AGENTS_TTL_MS) return agentsCache.map;
+  if (Date.now() - agentsCache.at < (anyHeld(store) ? AGENTS_LIVE_MS : AGENTS_IDLE_MS)) return agentsCache.map;
   let map = null;
   try {
     const out = await hostCall("/api/ext/v1/agents");
@@ -234,7 +239,7 @@ export function createHandler(deps = {}) {
       json(res, 200, {
         boards: store.boards ?? {}, sync: store.sync ?? {}, wip_limit: cachedWipLimit,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
-        github: githubView(store), agents: agentsOnCards(store, await dirs.agents()),
+        github: githubView(store), agents: agentsOnCards(store, await dirs.agents(store)),
       });
       return;
     }
