@@ -317,7 +317,8 @@ async function dispatchPass() {
     const fresh = load(dataDir);
     const target = fresh.boards?.[board.id]?.cards?.[card.id];
     if (!target) continue;
-    target.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval" });
+    // The Inbox item is kept with the mark, so the page can open that very request.
+    target.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval", ...(st !== "launched" && out.inbox ? { inbox: String(out.inbox) } : {}) });
     save(dataDir, fresh);
   }
 }

@@ -56,6 +56,10 @@ const doors = window.picode || { use: async () => null };
 const theme = await doors.use("theme");
 const proc = await doors.use("process");
 const pageState = await doors.use("state");
+// Where a click may send the person (door P): an agent, the Inbox, this
+// extension's settings. null on a host without the door; a row then says
+// where to go instead of offering a button.
+const places = await doors.use("places");
 
 // What the person chose on this page, as opposed to D, what the store says.
 const S = { boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
@@ -141,9 +145,9 @@ function needs() {
   for (const c of cards()) {
     const a = agentOf(c);
     if (c.column === "blocked" && isDecision(c)) out.push({ id: c.id, order: 0, why: "Waiting for your decision", who: `<span>${esc(liveNote(c) || "The options are in the card")}</span>`, btn: "Decide", act: "decide" });
-    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: "<span>The request is in your Inbox</span>" });
+    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: "<span>The request is in your Inbox</span>", btn: places ? "Open Inbox" : "", act: "inbox" });
     else if (c.column === "doing" && c.assignee && !leaseOK(c)) out.push({ id: c.id, order: 4, why: "Claim expired", who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
-    else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: "Asking you", who: `${mark(a)}<span>Answer in ${esc(a.name)}'s terminal</span>` });
+    else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: "Asking you", who: `${mark(a)}<span>${places ? esc(a.name) + " is waiting for your answer" : "Answer in " + esc(a.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" });
     else if (c.column === "review") out.push({ id: c.id, order: 3, why: "Ready for review", who: a ? `${mark(a)}<span>${esc(a.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" });
   }
   return out.sort((x, y) => x.order - y.order);
@@ -212,7 +216,7 @@ function laneTail(st, n) {
   }
   if (st === "backlog" && !failed) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="new" aria-label="New card">${icon("plus")}</button></span>`;
   if (st === "done" && activeCount() > 0) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Collapse Done">${icon("x")}</button></span>`;
-  if (S.expanded[st] && n === 0) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="${st}" aria-label="Collapse ${stageName(st)}">${icon("x")}</button></span>`;
+  if (S.expanded[st] && st !== "done") return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="${st}" aria-label="Collapse ${stageName(st)}">${icon("x")}</button></span>`;
   return "";
 }
 function laneHTML(st, list, current) {
@@ -245,19 +249,43 @@ function boardHTML() {
     const chips = STAGES.filter((s) => s.id !== "done").map((s) => railHTML(s.id, 0)).join("");
     return `<div class="bd-board is-idle" id="bd-board" data-keep="board"><div class="bd-queue"><div class="bd-chiprow">${chips}</div><div class="bd-empty is-left"><h2>Nothing in the queue</h2><p>${done.length === 1 ? "The only card is done" : `All ${done.length} cards are done`}, so no agent has work to pick up.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>${laneHTML("done", done, false)}</div>`;
   }
+  const folds = narrow ? new Set() : foldsFor(root.clientWidth);
   let html = narrow && act === 0 && !S.q && current === "done" ? `<div class="bd-empty is-left is-top"><h2>Nothing in the queue</h2><p>${inStage("done").length === 1 ? "The only card is done" : `All ${inStage("done").length} cards are done`}, so no agent has work to pick up.</p></div>` : "", run = [];
   const flush = () => { if (run.length) { html += `<div class="bd-cluster">${run.join("")}</div>`; run = []; } };
   for (const { id: st } of STAGES) {
     const list = inStage(st);
     if (narrow) { html += laneHTML(st, list, st === current); continue; }
-    const foldedDone = st === "done" && act > 0 && !S.doneOpen;
-    if (foldedDone || (!list.length && !S.expanded[st])) { run.push(railHTML(st, list.length)); continue; }
+    if (folds.has(st)) { run.push(railHTML(st, list.length)); continue; }
     flush();
     html += laneHTML(st, list, false);
   }
   flush();
   return `<div class="bd-board" id="bd-board" data-keep="board">${html}</div>`;
 }
+
+// Which stages show as only their name. One with no cards does, and Done
+// while there is work. When the lanes left do not fit the page, the stages
+// the person watches least fold too (Backlog first, Doing never), so no
+// lane hides behind a sideways scroll. A stage the person opened stays open.
+const LANE_W = 216, RAIL_W = 116, GAP = 16, PAD = 48;
+const FOLD_ORDER = ["backlog", "blocked", "ready", "review"];
+function foldsFor(width) {
+  const folds = new Set(), act = activeCount();
+  for (const { id } of STAGES) {
+    if (id === "done" ? act > 0 && !S.doneOpen : !inStage(id).length && !S.expanded[id]) folds.add(id);
+  }
+  const needed = () => {
+    let lanes = 0, runs = 0, inRun = false;
+    for (const { id } of STAGES) { if (folds.has(id)) { if (!inRun) runs += 1; inRun = true; } else { lanes += 1; inRun = false; } }
+    return lanes * LANE_W + runs * RAIL_W + Math.max(0, lanes + runs - 1) * GAP + PAD;
+  };
+  for (const id of FOLD_ORDER) {
+    if (needed() <= width) break;
+    if (!folds.has(id) && !S.expanded[id]) folds.add(id);
+  }
+  return folds;
+}
+const foldSig = () => (D && !isNarrow() ? [...foldsFor(root.clientWidth)].join() : "");
 
 function liveHTML() {
   if (!D) return fails >= 2 || !proc ? "" : `<span class="bd-sk" style="width:260px;height:18px;border-radius:6px"></span>`;
@@ -285,15 +313,16 @@ function syncChip() {
 }
 // Why the sync stopped, as the one sentence the banner and the popover share.
 function syncWhy(g) {
-  if (g.why === "settings") return "COGNIX[WS] couldn't open the settings saved for Board, so GitHub sync is paused. Open Extensions, then Board, to check them.";
-  if (g.why === "token") return "GitHub refused the saved access token, so new issues aren't arriving. Enter a new token in Extensions, under Board.";
+  // With the door the button takes the person there; without it the sentence says where.
+  if (g.why === "settings") return "COGNIX[WS] couldn't open the settings saved for Board, so GitHub sync is paused." + (places ? "" : " Open Extensions, then Board, to check them.");
+  if (g.why === "token") return "GitHub refused the saved access token, so new issues aren't arriving." + (places ? "" : " Enter a new token in Extensions, under Board.");
   return "The last sync failed, so new issues may be missing. Board tries again within 5 minutes.";
 }
 function bannerHTML() {
   if (!D) return "";
   if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("alert")}<div class="bd-banner-text"><b>Board stopped running on this computer</b><span>These cards were read ${ago(lastGoodAt)}, and changes won't save until it runs again.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
   const g = gh();
-  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : ""}</div>`;
+  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : "Open settings"}</button>` : ""}</div>`;
   return "";
 }
 function needsHTML() {
@@ -346,7 +375,7 @@ function drawerHTML() {
   let agent = "";
   if (a) {
     const left = Date.parse(c.assignee.leaseUntil) - Date.now(), expired = left <= 0;
-    agent = `<div class="bd-d-sec"><p class="bd-d-label">Agent</p><div class="bd-d-agent">${mark(a)}<div class="bd-d-agent-main">${esc(a.name)} <span class="bd-d-cli">${esc(a.cliName)}</span><p>${s ? stateHTML(s, false) : ""}${expired || c.column !== "doing" ? "" : `<span>Holds this card for ${rel(left)} more</span>`}</p></div></div>${expired && c.column === "doing" && !failed ? `<div class="bd-d-actions"><button class="bd-btn" type="button" data-act="release" data-id="${esc(c.id)}">Back to Ready</button></div>` : ""}</div>`;
+    agent = `<div class="bd-d-sec"><p class="bd-d-label">Agent</p><div class="bd-d-agent">${mark(a)}<div class="bd-d-agent-main">${esc(a.name)} <span class="bd-d-cli">${esc(a.cliName)}</span><p>${s ? stateHTML(s, false) : ""}${expired || c.column !== "doing" ? "" : `<span>Holds this card for ${rel(left)} more</span>`}</p></div></div>${(places && a.known) || (expired && c.column === "doing" && !failed) ? `<div class="bd-d-actions">${places && a.known ? `<button class="bd-btn" type="button" data-act="agent" data-id="${esc(c.id)}">Open agent</button>` : ""}${expired && c.column === "doing" && !failed ? `<button class="bd-btn" type="button" data-act="release" data-id="${esc(c.id)}">Back to Ready</button>` : ""}</div>` : ""}</div>`;
   }
   const log = [...history(c)].reverse().map((h) => {
     const e = String(h.event), note = e.startsWith("note: ");
@@ -373,7 +402,7 @@ function popHTML() {
   }
   if (S.syncOpen) {
     const g = gh(), ok = g.state === "ok";
-    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:24px;top:50px;width:300px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl>${g.why === "settings" || g.why === "token" ? "" : `<div class="bd-pop-row"><button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button></div>`}</div>`;
+    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:24px;top:50px;width:300px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl><div class="bd-pop-row">${places ? `<button class="bd-btn" type="button" data-act="settings">Settings</button>` : ""}${g.why === "settings" || g.why === "token" ? "" : `<button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button>`}</div></div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];
@@ -462,6 +491,10 @@ async function write(path, body, done) {
   if (done) toast(done);
   await refresh(true);
   return true;
+}
+// A place the host refuses (an agent that is gone, a host without the door) says so.
+function go(opening) {
+  Promise.resolve(opening).catch(() => { toast("COGNIX[WS] couldn't open that from this page."); render(); });
 }
 function ask(kind, id, x, y) {
   S.ask = { kind, id, focus: true, x: Math.max(16, Math.min(root.clientWidth - 316, x)), y: Math.max(16, Math.min(root.clientHeight - 230, y)) };
@@ -577,6 +610,10 @@ function act(name, el) {
     case "keys": S.keysOpen = !S.keysOpen; S.syncOpen = false; render(); break;
     case "syncnow": S.syncOpen = false; write("/sync", {}, "Syncing with GitHub").then(() => setTimeout(() => refresh(true), 2500)); break;
     case "retry": refresh(true); break;
+    // Door P. The call is made inside the click, which is what the host checks.
+    case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
+    case "inbox": { const c = byId(id), h = c ? [...history(c)].reverse().find((x) => String(x.event).startsWith("dispatch: filed")) : null; go(places.inbox(h && h.inbox ? h.inbox : undefined)); break; }
+    case "settings": S.syncOpen = false; go(places.settings()); render(); break;
     case "undo": { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); } break; }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;
     case "merge": case "decide": { const r = el.getBoundingClientRect(), p = at(r.right, r.bottom); askDone(id, p.x - 300, p.y + 6); break; }
@@ -735,10 +772,10 @@ async function refresh(force) {
 }
 
 theme && theme.onChange(() => render());
-let wasNarrow = isNarrow();
+let wasNarrow = isNarrow(), wasFolds = foldSig();
 new ResizeObserver(() => {
-  const n = isNarrow();
-  if (n !== wasNarrow) { wasNarrow = n; S.move = null; S.ask = null; render(); }
+  const n = isNarrow(), f = foldSig();
+  if (n !== wasNarrow || f !== wasFolds) { wasNarrow = n; wasFolds = f; S.move = null; S.ask = null; render(); }
   else measure();
 }).observe(root);
 
