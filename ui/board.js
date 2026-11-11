@@ -128,7 +128,7 @@ function stateOf(c) {
     if (!failed && D.agents && !a.known) return { cls: "", word: "Agent removed" };
     if (failed || !a.known) return { cls: "", word: "Claimed" };
     if (a.state === "needs-you") return { cls: "is-ask", word: "Asking you" };
-    if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working", time: since(c.assignee.since) };
+    if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working", time: "for " + since(c.assignee.since) };
     if (!a.running) return { cls: "", word: "Not running" };
     return { cls: "", word: "Idle" };
   }
@@ -298,11 +298,14 @@ const foldSig = () => (D && !isNarrow() ? [...foldsFor(root.clientWidth)].join()
 function lineHTML(c) {
   const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
   const what = s ? stateHTML(s) : c.column === "done" ? doneHow(c) : chipsHTML(c);
-  return `<div class="bd-line ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}"><span class="bd-id">${esc(label(c))}</span><span class="bd-line-state">${what}</span><span class="bd-line-title">${esc(c.title)}</span>${a ? whoHTML(a) : "<span></span>"}</div>`;
+  return `<div class="bd-line ${open ? "is-open" : ""} ${a ? "" : "is-alone"} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}"><span class="bd-id">${esc(label(c))}</span><span class="bd-line-state">${what}</span><span class="bd-line-title">${esc(c.title)}</span>${a ? whoHTML(a) : ""}</div>`;
 }
+// The list reads top to bottom, so what is in flight comes first and the
+// queue after it: a long Backlog must not bury the one agent at work.
+const LIST_ORDER = ["doing", "review", "blocked", "ready", "backlog", "done"];
 function listHTML() {
   const act = activeCount();
-  const groups = STAGES.map(({ id, name }) => {
+  const groups = LIST_ORDER.map((id) => ({ id, name: stageName(id) })).map(({ id, name }) => {
     const list = inStage(id);
     if (!list.length) return "";
     // Done stays folded while there is work, as on the board.
@@ -317,7 +320,7 @@ const asList = () => S.view === "list" && !isNarrow() && !!D && activeCount() > 
 function liveHTML() {
   if (!D) return fails >= 2 || !proc ? "" : `<span class="bd-sk" style="width:260px;height:18px;border-radius:6px"></span>`;
   if (!cards().length) return "";
-  const n = needs().length;
+  const n = needs().filter((x) => matches(byId(x.id))).length;
   const working = failed ? [] : cards().filter((c) => c.column === "doing" && leaseOK(c) && ["working", "compacting"].includes(agentOf(c).state));
   const ready = cards().filter((c) => c.column === "ready").length;
   const done = cards().filter((c) => c.column === "done").length;
@@ -762,7 +765,8 @@ document.addEventListener("keydown", (e) => {
     // A line spans the page: the menu hangs under it, below its state.
     const line = cur.classList.contains("bd-line");
     const x = line ? at(r.left, 0).x + 64 : p.x + 8 + W <= root.clientWidth - 16 ? p.x + 8 : at(r.left, 0).x - W - 8;
-    const y = line ? at(0, r.bottom).y + 4 : p.y;
+    // Under the line when there is room, else above it: never over its neighbours' text.
+    const below = at(0, r.bottom).y + 4, y = !line ? p.y : below + H <= root.clientHeight - 8 ? below : at(0, r.top).y - H + 16;
     S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, y)) };
     S.ask = null; render(); return;
   }

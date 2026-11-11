@@ -14,7 +14,7 @@ commitment.
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
 | `process.mjs` | Sync tick; `/status`, and the live page's `GET /board` (the store, the agents the cards name, the state of the GitHub sync) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`) through the shared rules; GitHub wired, Linear/Jira next |
-| `ui/board.html`, `board.css`, `board.js`, `marks/` | The live page (v2): what needs the person on top, a stage with no cards as only its name, one card anatomy (state, title, latest note, agent, time left on the claim), details in a drawer, drag with Undo. Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
+| `ui/board.html`, `board.css`, `board.js`, `marks/` | The live page (v2): what needs the person on top, a stage with no cards as only its name, one card anatomy (state, title, latest note, agent, time left on the claim), details in a drawer, drag with Undo, and a List view of the same cards as lines grouped by stage. Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
 
 ## GitHub provider
