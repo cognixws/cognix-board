@@ -166,6 +166,8 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-rail-go { width: 14px; height: 14px; margin-left: auto; transform: rotate(-90deg); opacity: .7; }
 .bd-rail:hover .bd-rail-go { opacity: 1; }
 .bd-board.is-dragging .bd-rail-go { display: none; }
+/* In a row of names a chevron after each would read as a trail. */
+.bd-chiprow .bd-rail-go { display: none; }
 .bd-rail-drop { display: none; font-weight: 600; text-align: center; white-space: normal; }
 .bd-board.is-dragging .bd-cluster { align-self: stretch; gap: 8px; }
 .bd-board.is-dragging .bd-rail { flex: 1; height: auto; flex-direction: column; justify-content: center; padding: 10px; border: 1.5px dashed color-mix(in srgb, var(--pc-text) 34%, transparent); }

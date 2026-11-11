@@ -122,6 +122,8 @@ function stateOf(c) {
   if (c.column === "doing" && c.assignee) {
     if (!leaseOK(c)) return { cls: "is-ask", word: "Claim expired", time: ago(c.assignee.leaseUntil) };
     const a = agentOf(c);
+    // The host answered and does not know this id: the agent was removed.
+    if (!failed && D.agents && !a.known) return { cls: "", word: "Agent removed" };
     if (failed || !a.known) return { cls: "", word: "Claimed" };
     if (a.state === "needs-you") return { cls: "is-ask", word: "Asking you" };
     if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working", time: since(c.assignee.since) };
@@ -421,9 +423,14 @@ function measure() {
 }
 root.addEventListener("scroll", (e) => { if (e.target.id === "bd-board") measure(); }, true);
 
+// The app keeps a page it is not showing: it then has no size, and anything
+// drawn would be laid out for a page zero wide. Nothing is drawn or read
+// until it is shown again.
+const visible = () => root.clientWidth > 0;
+
 let dirty = false;
 function render() {
-  if (drag && drag.on) { dirty = true; return; }
+  if ((drag && drag.on) || !visible()) { dirty = true; return; }
   dirty = false;
   // A redraw replaces the nodes: carry over where the person was.
   const act = document.activeElement, inRoot = act && root.contains(act);
@@ -776,6 +783,7 @@ async function refresh(force) {
 theme && theme.onChange(() => render());
 let wasNarrow = isNarrow(), wasFolds = foldSig();
 new ResizeObserver(() => {
+  if (!visible()) return;
   const n = isNarrow(), f = foldSig();
   if (n !== wasNarrow || f !== wasFolds) { wasNarrow = n; wasFolds = f; S.move = null; S.ask = null; render(); }
   else measure();
@@ -784,9 +792,16 @@ new ResizeObserver(() => {
 render();
 await refresh(true);
 if (!D && proc) { await new Promise((r) => setTimeout(r, 1200)); await refresh(true); }
-setInterval(() => { if (!document.hidden) refresh(false); }, POLL_MS);
+setInterval(() => { if (!document.hidden && visible()) refresh(false); }, POLL_MS);
+// Shown again after the app had put it away: draw what was held back and read at once.
+new IntersectionObserver((entries) => {
+  if (!entries.some((e) => e.isIntersecting) || !visible()) return;
+  wasNarrow = isNarrow(); wasFolds = foldSig();
+  if (dirty) render();
+  refresh(false);
+}).observe(root);
 // Times on the page ("12 min", the claim ring) move even when the store does not.
-setInterval(() => { if (!document.hidden && D && !S.ask && !S.move) render(); }, TICK_MS);
+setInterval(() => { if (!document.hidden && visible() && D && !S.ask && !S.move) render(); }, TICK_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(false); });
 window.addEventListener("focus", () => refresh(false));
 window.__board = { state: S, data: () => D, refresh };
