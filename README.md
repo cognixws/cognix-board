@@ -9,12 +9,12 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, four settings |
+| `picode-extension.json` | Manifest: `board` capability (7 tools), own page, background process, six settings; asks for `agents:read` so a card shows its agent's name, CLI and state |
 | `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
-| `rules.mjs` | The domain rules both callers share: columns, leases, WIP cap, merge rule (`node --test rules.test.mjs`) |
+| `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
-| `process.mjs` | Sync tick; `/status`, and the live page\u2019s `GET /board` plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`) through the shared rules; GitHub wired, Linear/Jira next |
-| `ui/board.html` | The live board page: reads `GET /board` every 5 s and on focus, moves and comments through the shared rules; claims stay agent verbs (it only releases an expired lease) |
+| `process.mjs` | Sync tick; `/status`, and the live page's `GET /board` (the store, the agents the cards name, the state of the GitHub sync) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`) through the shared rules; GitHub wired, Linear/Jira next |
+| `ui/board.html`, `board.css`, `board.js`, `marks/` | The live page (v2): what needs the person on top, a stage with no cards as only its name, one card anatomy (state, title, latest note, agent, time left on the claim), details in a drawer, drag with Undo. Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
 
 ## GitHub provider
@@ -32,9 +32,9 @@ posted back as issue comments (`[board <id> · <agent>] …`) and flagged
 
 ## Rules the tools enforce
 
-- Claim with lease; an expired lease frees the card by itself.
+- Claim with lease; the holder renews by claiming again; an expired lease frees the card by itself.
 - Doing column capped at `wip_limit` (default 2).
-- `done` needs `reason: merge <revision>` — an observed merge closes cards.
+- `done` needs `reason: merge <revision>` — an observed merge closes cards. A card labelled `decision` closes with `decided: <answer>` instead.
 - `create` is idempotent per external source id.
 - Imported issue text is returned marked untrusted.
 

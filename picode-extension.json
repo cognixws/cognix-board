@@ -1,25 +1,28 @@
 {
   "id": "board",
-  "formerly": ["picode-board"],
+  "formerly": [
+    "picode-board"
+  ],
   "name": "Board",
   "permissions": [
     "board:read",
     "board:write",
     "inbox:write",
-    "workspaces:read"
+    "workspaces:read",
+    "agents:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "apiVersion": 16,
   "publisher": "COGNIX[WS]",
-  "description": "A work queue operated by agents: boards, cards, atomic claims with leases, column rules and provider sync. Reference scaffold for the board project.",
+  "description": "The work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
   "settings": [
     {
       "key": "wip_limit",
-      "label": "Cards in progress per board",
+      "label": "Agents working at once",
       "type": "number",
       "default": 2,
-      "description": "Claims beyond this many cards in the doing column are refused."
+      "description": "Agents stop claiming cards when this many are in Doing. A person can still move one there."
     },
     {
       "key": "auto_dispatch",
@@ -108,7 +111,7 @@
           },
           {
             "id": "claim",
-            "description": "Reserve a card for the calling agent with a lease. Refused when claimed, blocked, or the doing column is at its limit.",
+            "description": "Reserve a card for the calling agent with a lease. Claiming a card you already hold renews the lease. Refused when another agent holds it, when it is blocked, or when the doing column is at its limit.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -156,7 +159,7 @@
           },
           {
             "id": "move",
-            "description": "Move a card between columns. Moving to done requires a merge reference as the reason.",
+            "description": "Move a card between columns. Moving to done requires a merge reference as the reason; a card labelled decision takes its answer instead.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -174,7 +177,7 @@
                 },
                 "reason": {
                   "type": "string",
-                  "description": "Why. Required for done, as in merge <revision>."
+                  "description": "Why. Required for done: merge <revision>, or decided: <answer> on a card labelled decision."
                 }
               },
               "required": [
@@ -186,7 +189,7 @@
           },
           {
             "id": "comment",
-            "description": "Append a progress note to a card, mirrored to its external source by the sync process.",
+            "description": "Append a progress note to a card. The latest note shows on the card, and the sync process mirrors it to the card's external source.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -213,7 +216,7 @@
           },
           {
             "id": "create",
-            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card.",
+            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card. Label it decision when it is a question the person must answer.",
             "inputSchema": {
               "type": "object",
               "properties": {
