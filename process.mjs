@@ -24,7 +24,7 @@ const SYNC_EVERY_MS = 5 * 60 * 1000;
 // this port; reads stay open like /status (loopback only anyway).
 const proxySecret = process.env.PICODE_EXT_PROXY_SECRET ?? "";
 
-const status = { providers: [], lastOk: null, lastError: null, lastTick: null };
+const status = { providers: [], lastOk: null, lastError: null, lastErrorCode: null, lastTick: null };
 let cachedWipLimit = 2; // refreshed each tick from the settings; the page reads the cache
 
 // The daemon hands PICODE_URL and, on HTTPS, PICODE_CA_FILE — the anchor
@@ -97,6 +97,58 @@ async function hostSettings() {
   return settings;
 }
 
+// The agents the cards name, by id: name, CLI and live state, read through
+// the Host API (agents:read) and kept for a few seconds so a page that polls
+// does not ask the host on every read. null means the host did not answer
+// or the permission is not granted yet; the page then shows the raw id.
+const AGENTS_TTL_MS = 4000;
+let agentsCache = { at: 0, map: null };
+
+async function hostAgents() {
+  if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return null;
+  if (Date.now() - agentsCache.at < AGENTS_TTL_MS) return agentsCache.map;
+  let map = null;
+  try {
+    const out = await hostCall("/api/ext/v1/agents");
+    map = {};
+    for (const a of out.agents ?? []) map[a.id] = { name: a.name, cli: a.cli, state: a.state ?? "", running: !!a.running };
+  } catch { /* the page falls back to ids */ }
+  agentsCache = { at: Date.now(), map };
+  return map;
+}
+
+// Only the agents a card names leave the process: the holder and whoever
+// wrote in its history.
+export function agentsOnCards(store, all) {
+  if (!all) return null;
+  const out = {};
+  for (const board of Object.values(store.boards ?? {})) {
+    for (const card of Object.values(board.cards ?? {})) {
+      const ids = [card.assignee?.agent, ...(card.history ?? []).map((h) => h.by)];
+      for (const id of ids) if (id && all[id]) out[id] = all[id];
+    }
+  }
+  return out;
+}
+
+// What the page says about GitHub: off (not configured), ok, or stopped
+// with the reason in words the page can turn into one sentence.
+export function githubView(store, st = status) {
+  const g = store.sync?.github ?? {};
+  let repo = g.repo ?? null;
+  if (!repo) {
+    for (const board of Object.values(store.boards ?? {})) {
+      const hit = Object.values(board.cards ?? {}).find((c) => typeof c.source === "string" && c.source.startsWith("github:"));
+      if (hit) { repo = hit.source.slice(7).split("#")[0]; break; }
+    }
+  }
+  const err = st.lastError ?? "";
+  if (err.startsWith("settings:")) return { state: "stopped", why: "settings", repo, lastOk: g.lastOk ?? null };
+  if (err.startsWith("github:")) return { state: "stopped", why: st.lastErrorCode === "auth" ? "token" : "github", repo, lastOk: g.lastOk ?? null };
+  if (!st.providers.length) return { state: "off" };
+  return { state: "ok", repo, lastOk: g.lastOk ?? st.lastOk, issues: g.issues ?? 0 };
+}
+
 let rateBackoffUntil = 0;
 
 async function syncTick() {
@@ -128,15 +180,18 @@ async function syncTick() {
     const pending = mirrorableNotes(store, prev.since);
     const { mirrored } = await mirrorNotes(store, pending, undefined, apiBase, token);
     prev.lastOk = status.lastTick;
+    prev.repo = repo;
     prev.issues = issues.length;
     prev.mirrored = (prev.mirrored ?? 0) + mirrored;
     prev.error = null;
     status.lastError = null;
+    status.lastErrorCode = null;
     status.lastOk = status.lastTick;
     status.providers = [{ id: providerId(repo), ...counts, openUpstream: issues.filter((i) => i.state !== "closed").length }];
   } catch (e) {
     prev.error = e.message;
     status.lastError = `github: ${e.message}`;
+    status.lastErrorCode = e.code ?? null;
     if (e.code === "rate") rateBackoffUntil = Date.now() + backoffMs(e);
   }
   store.sync.github = prev;
@@ -164,7 +219,7 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents };
   return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/status") {
@@ -179,6 +234,7 @@ export function createHandler(deps = {}) {
       json(res, 200, {
         boards: store.boards ?? {}, sync: store.sync ?? {}, wip_limit: cachedWipLimit,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
+        github: githubView(store), agents: agentsOnCards(store, await dirs.agents()),
       });
       return;
     }
@@ -218,6 +274,8 @@ export function createHandler(deps = {}) {
 
 const DISPATCH_EVERY_MS = 60 * 1000;
 
+export const dispatchWorkspace = (list) => (list ?? []).find((w) => w.extensionOn)?.id ?? null;
+
 // Cards that entered ready go to the host once per card, marked by the
 // card's own history so a restart cannot double-dispatch. A card the owner
 // moved out of ready before the tick dispatches when it is ready again;
@@ -230,25 +288,43 @@ async function dispatchPass() {
   const template = String(settings?.values?.dispatch_template ?? "").trim();
   if (!template) return;
   const workspaces = await hostCall("/api/ext/v1/workspaces").catch(() => null);
-  const workspaceId = workspaces?.workspaces?.[0]?.id;
+  // Only a workspace the person switched the Board on in may receive an
+  // agent; the first of the list could be any repository.
+  const workspaceId = dispatchWorkspace(workspaces?.workspaces);
   if (!workspaceId) return;
   const by = process.env.PICODE_EXT_ID ?? "board";
   for (const card of Object.values(board.cards)) {
     if (card.column !== "ready" || (card.history ?? []).some((h) => typeof h.event === "string" && h.event.startsWith("dispatch:"))) continue;
+    let out;
     try {
-      const out = await hostCall("/api/ext/v1/board/dispatch", {
+      out = await hostCall("/api/ext/v1/board/dispatch", {
         method: "POST",
         body: { board: board.id, card: card.id, title: card.title, brief: card.body ?? "", template, workspaceId },
       });
-      const st = out.dispatch?.status;
-      const agent = out.dispatch?.agentId;
-      card.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval" });
-      save(dataDir, store);
     } catch (e) {
-      console.log(`board: dispatch of ${card.id} failed: ${e.message}`);
-      return; // a refused call must not spam the loop; the next pass retries
+      // A refused call ends the pass; the next one retries.
+      throw new Error(`dispatch of ${card.id} failed: ${e.message}`);
     }
+    const st = out.dispatch?.status;
+    const agent = out.dispatch?.agentId;
+    // The host call took time: write on the store as it is now, so a move
+    // or a note made meanwhile is not overwritten.
+    const fresh = load(dataDir);
+    const target = fresh.boards?.[board.id]?.cards?.[card.id];
+    if (!target) continue;
+    target.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval" });
+    save(dataDir, fresh);
   }
+}
+
+// A failing pass says so once, not on every retry.
+let lastDispatchError = "";
+function dispatchTick() {
+  dispatchPass().then(() => { lastDispatchError = ""; }, (e) => {
+    if (e.message === lastDispatchError) return;
+    lastDispatchError = e.message;
+    console.log(`board: ${e.message}`);
+  });
 }
 
 const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];
@@ -262,9 +338,9 @@ if (isMain || !process.argv[1]) {
 
   const timer = setInterval(() => { syncTick().catch(() => {}); }, SYNC_EVERY_MS);
   timer.unref();
-  const dispatchTimer = setInterval(() => { dispatchPass().catch(() => {}); }, DISPATCH_EVERY_MS);
+  const dispatchTimer = setInterval(dispatchTick, DISPATCH_EVERY_MS);
   dispatchTimer.unref();
-  dispatchPass().catch(() => {});
+  dispatchTick();
 }
 
 export { COLUMNS };

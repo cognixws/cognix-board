@@ -8,6 +8,10 @@ import { join } from "node:path";
 
 export const COLUMNS = ["backlog", "ready", "doing", "review", "blocked", "done"];
 export const MERGE_RE = /^merge\s+\S+/;
+// A card labelled decision is a question the person owes an answer to: it
+// closes with that answer instead of a merge.
+export const DECIDED_RE = /^decided:\s*\S+/;
+export const isDecision = (card) => (card.labels ?? []).includes("decision");
 export const storeFile = (dataDir) => join(dataDir, "boards.json");
 
 export function load(dataDir) {
@@ -76,12 +80,19 @@ export const ops = {
 
   claim(store, args, { agent, wipLimit, now }) {
     const { card } = requireCard(store, args);
-    if (leaseValid(card)) throw new Error(`${card.id} is claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}.`);
+    const minutes = Math.min(Math.max(Number(args.lease_min) || 45, 5), 240);
+    if (leaseValid(card)) {
+      if (card.assignee.agent !== agent) throw new Error(`${card.id} is claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}.`);
+      // The holder claiming again renews: the lease runs from now, the card
+      // stays where it is, and the Doing limit is not asked twice.
+      card.assignee.leaseUntil = new Date(Date.now() + minutes * 60000).toISOString();
+      card.history.push({ at: now, by: agent, event: `renewed for ${minutes}m` });
+      return card;
+    }
     if (card.blockedBy.length) throw new Error(`${card.id} is blocked.`);
     const { board } = boardOf(store, args.board);
     const active = Object.values(board.cards).filter((c) => c.column === "doing" && leaseValid(c)).length;
     if (active >= wipLimit) throw new Error(`Doing column is at its limit of ${wipLimit}.`);
-    const minutes = Math.min(Math.max(Number(args.lease_min) || 45, 5), 240);
     card.assignee = { agent, since: now, leaseUntil: new Date(Date.now() + minutes * 60000).toISOString() };
     card.column = "doing";
     card.updatedAt = now;
@@ -101,8 +112,13 @@ export const ops = {
   move(store, args, { agent, now }) {
     const { card } = requireCard(store, args);
     if (!COLUMNS.includes(args.to)) throw new Error(`Unknown column ${args.to}: ${COLUMNS.join(", ")}.`);
-    if (args.to === "done" && !MERGE_RE.test(String(args.reason ?? ""))) {
-      throw new Error("Done needs an observed merge: pass reason as in merge <revision>.");
+    if (args.to === "done") {
+      const reason = String(args.reason ?? "");
+      if (isDecision(card)) {
+        if (!DECIDED_RE.test(reason) && !MERGE_RE.test(reason)) throw new Error("A decision card closes with its answer: pass reason as in decided: <answer>.");
+      } else if (!MERGE_RE.test(reason)) {
+        throw new Error("Done needs an observed merge: pass reason as in merge <revision>.");
+      }
     }
     card.column = args.to;
     card.updatedAt = now;

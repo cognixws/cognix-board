@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
 import { ops, load, save, COLUMNS } from "./rules.mjs";
-import { createHandler } from "./process.mjs";
+import { createHandler, agentsOnCards, githubView, dispatchWorkspace } from "./process.mjs";
 
 const NOW = "2026-10-29T12:00:00.000Z";
 const who = { agent: "tester", wipLimit: 2, now: NOW };
@@ -48,6 +48,40 @@ test("claim moves to doing with a bounded lease and records it", () => {
   const lease = Date.parse(card.assignee.leaseUntil) - Date.now();
   assert.ok(Math.abs(lease - 240 * 60000) < 5000, "lease clamped to the 240 m maximum"); // seconds of tolerance
   assert.equal(card.history.at(-1).event, "claimed for 240m");
+});
+
+test("the holder claiming again renews the lease; another agent is still refused", () => {
+  const store = seed();
+  const card = store.boards.main.cards["003"];
+  card.column = "review"; // a renewal leaves the card where it is
+  const before = card.assignee.since;
+  ops.claim(store, { card: "001" }, who); // doing is at its limit of 2 only if 003 counts; it is in review
+  const renewed = ops.claim(store, { card: "003", lease_min: 120 }, { ...who, agent: "a1", wipLimit: 0 });
+  assert.equal(renewed.column, "review");
+  assert.equal(renewed.assignee.since, before, "the claim keeps its start");
+  const lease = Date.parse(renewed.assignee.leaseUntil) - Date.now();
+  assert.ok(Math.abs(lease - 120 * 60000) < 5000, "the lease runs from now");
+  assert.equal(renewed.history.at(-1).event, "renewed for 120m");
+  assert.throws(() => ops.claim(store, { card: "003" }, who), /claimed by a1/);
+});
+
+test("an expired claim is taken again through the normal claim, limit included", () => {
+  const store = seed();
+  const card = store.boards.main.cards["003"];
+  card.assignee.leaseUntil = new Date(Date.now() - 60000).toISOString();
+  const again = ops.claim(store, { card: "003" }, { ...who, agent: "a1" });
+  assert.equal(again.history.at(-1).event, "claimed for 45m");
+  assert.equal(again.column, "doing");
+});
+
+test("a decision card closes with its answer, any other card still needs the merge", () => {
+  const store = seed();
+  store.boards.main.cards["001"].labels = ["decision"];
+  assert.throws(() => ops.move(store, { card: "001", to: "done" }, who), /decided: <answer>/);
+  assert.throws(() => ops.move(store, { card: "001", to: "done", reason: "decided:" }, who), /decided: <answer>/);
+  const card = ops.move(store, { card: "001", to: "done", reason: "decided: keep the Inbox approval" }, who);
+  assert.equal(card.history.at(-1).event, "moved to done: decided: keep the Inbox approval");
+  assert.throws(() => ops.move(store, { card: "002", to: "done", reason: "decided: yes" }, who), /merge <revision>/);
 });
 
 test("release returns a card to ready", () => {
@@ -118,6 +152,50 @@ test("GET /board returns boards, sync and the WIP limit", async (t) => {
   assert.equal(body.boards.main.cards["001"].title, "first");
   assert.equal(body.wip_limit, 2);
   assert.ok("sync" in body);
+});
+
+test("GET /board joins only the agents the cards name, and says null when the host has none", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "board-test-"));
+  const all = { a1: { name: "Kepler", cli: "claude-code", state: "working", running: true }, other: { name: "Elsewhere", cli: "codex", state: "idle", running: true } };
+  let answer = all;
+  const server = http.createServer(createHandler({ dataDir: dir, secret: "", onSync: async () => {}, agents: async () => answer }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + server.address().port + "/board";
+  save(dir, seed());
+  const body = await (await fetch(url)).json();
+  assert.deepEqual(body.agents, { a1: all.a1 });
+  assert.equal(body.github.state, "off");
+  answer = null;
+  assert.equal((await (await fetch(url)).json()).agents, null);
+});
+
+test("agentsOnCards keeps the holder and the history's authors", () => {
+  const store = seed();
+  store.boards.main.cards["001"].history = [{ at: NOW, by: "writer", event: "note: x" }, { at: NOW, by: "owner (page)", event: "created" }];
+  const all = { a1: { name: "A" }, writer: { name: "W" }, unused: { name: "U" } };
+  assert.deepEqual(Object.keys(agentsOnCards(store, all)).sort(), ["a1", "writer"]);
+  assert.equal(agentsOnCards(store, null), null);
+});
+
+test("githubView says off, ok or stopped with the reason", () => {
+  const store = seed();
+  const idle = { providers: [], lastError: null, lastOk: null };
+  assert.deepEqual(githubView(store, idle), { state: "off" });
+  const settings = githubView(store, { ...idle, lastError: "settings: GET /api/ext/v1/settings answered 500" });
+  assert.equal(settings.state, "stopped");
+  assert.equal(settings.why, "settings");
+  assert.equal(settings.repo, "o/r", "the repository comes from a synced card when the settings are unreadable");
+  assert.equal(githubView(store, { ...idle, lastError: "github: Bad credentials", lastErrorCode: "auth" }).why, "token");
+  assert.equal(githubView(store, { ...idle, lastError: "github: 502", lastErrorCode: "http" }).why, "github");
+  store.sync = { github: { repo: "o/r", lastOk: NOW, issues: 7 } };
+  assert.deepEqual(githubView(store, { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }), { state: "ok", repo: "o/r", lastOk: NOW, issues: 7 });
+});
+
+test("dispatch goes only to a workspace the Board is on in", () => {
+  assert.equal(dispatchWorkspace([{ id: "real", extensionOn: false }, { id: "smoke", extensionOn: true }]), "smoke");
+  assert.equal(dispatchWorkspace([{ id: "real", extensionOn: false }]), null);
+  assert.equal(dispatchWorkspace(undefined), null);
 });
 
 test("POST /card creates through the shared rules; POST /move enforces the merge rule", async (t) => {
