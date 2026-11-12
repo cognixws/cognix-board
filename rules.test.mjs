@@ -199,7 +199,10 @@ test("githubView says off, ok or stopped with the reason", () => {
   assert.equal(githubView(store, { ...idle, lastError: "github: Bad credentials", lastErrorCode: "auth" }).why, "token");
   assert.equal(githubView(store, { ...idle, lastError: "github: 502", lastErrorCode: "http" }).why, "github");
   store.sync = { github: { repo: "o/r", lastOk: NOW, issues: 7 } };
-  assert.deepEqual(githubView(store, { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }), { state: "ok", repo: "o/r", lastOk: NOW, issues: 7 });
+  assert.deepEqual(githubView(store, { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }), { state: "ok", repo: "o/r", board: null, lastOk: NOW, issues: 7 });
+  // The page learns which board the issues go to, so it says so there only.
+  assert.equal(githubView(seed({ sync: { github: { repo: "o/r", board: WS } } }), { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }).board, WS);
+  assert.equal(githubView(seed({ sync: { github: { repo: "o/r", board: "ws-gone" } } }), { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }).board, null);
 });
 
 test("only the workspaces the Board is on in count, by id and name", () => {

@@ -197,11 +197,13 @@ export function githubView(store, st = status) {
     }
   }
   const err = st.lastError ?? "";
-  if (err.startsWith("settings:")) return { state: "stopped", why: "settings", repo, lastOk: g.lastOk ?? null };
+  // The board the issues go to, for the page to say it on that board only.
+  const board = g.board && store.boards?.[g.board] ? g.board : null;
+  if (err.startsWith("settings:")) return { state: "stopped", why: "settings", repo, board, lastOk: g.lastOk ?? null };
   if (err.startsWith("workspace:")) return { state: "stopped", why: "workspace", repo: err.slice(10).trim() || repo, lastOk: g.lastOk ?? null };
-  if (err.startsWith("github:")) return { state: "stopped", why: st.lastErrorCode === "auth" ? "token" : "github", repo, lastOk: g.lastOk ?? null };
+  if (err.startsWith("github:")) return { state: "stopped", why: st.lastErrorCode === "auth" ? "token" : "github", repo, board, lastOk: g.lastOk ?? null };
   if (!st.providers.length) return { state: "off" };
-  return { state: "ok", repo, lastOk: g.lastOk ?? st.lastOk, issues: g.issues ?? 0 };
+  return { state: "ok", repo, board, lastOk: g.lastOk ?? st.lastOk, issues: g.issues ?? 0 };
 }
 
 let rateBackoffUntil = 0;

@@ -278,7 +278,7 @@ function boardHTML() {
   if (!cards().length) {
     // Board is on in no workspace and nothing is stored: there is no board to add a card to.
     if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
-    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>GitHub issues and agents add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
+    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>${gh().state !== "off" && issuesHere() ? "GitHub issues and agents" : "Agents"} add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
   }
   if (!cards().filter(matches).length) {
     return `<div class="bd-board"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
@@ -369,9 +369,13 @@ function liveHTML() {
 }
 
 const gh = () => (D && D.github) || { state: "off" };
+// The repository's issues go to one workspace's board: the chip, and what
+// the page says of the sync, show on that board only (on every board while
+// none is recorded).
+const issuesHere = () => { const g = gh(); return !g.board || g.board === S.boardId; };
 function syncChip() {
   const g = gh();
-  if (g.state === "off") return "";
+  if (g.state === "off" || !issuesHere()) return "";
   const name = g.repo ? `<span>${esc(g.repo)}</span>` : "<span>GitHub</span>";
   if (failed) return `<span class="bd-sync">${GH}${name}</span>`;
   const ok = g.state === "ok";
@@ -392,12 +396,12 @@ function bannerHTML() {
   // workspaces the person says whose they are; after either path the page
   // says once where they went.
   const loose = looseBoard(), n = loose ? Object.keys(loose.cards || {}).length : 0;
-  if (loose && n && onWs().length > 1) return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${n === 1 ? "1 card belongs" : n + " cards belong"} to no workspace</b><span>Each workspace now has its own board, so choose the one ${n === 1 ? "this card belongs" : "these cards belong"} to.</span></div>${wsSelect("Workspace for these cards")}<button class="bd-btn" type="button" data-act="adopt">Move cards</button></div>`;
+  if (loose && n && onWs().length > 1) return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>${n === 1 ? "1 card belongs" : n + " cards belong"} to no workspace</b><span>Each workspace now has its own board, so choose the one ${n === 1 ? "this card belongs" : "these cards belong"} to.</span></div>${wsSelect("Workspace for these cards")}<button class="bd-btn" type="button" data-act="adopt">Move cards</button></div>`;
   const moved = D.adopted;
-  if (moved && moved.at !== S.adoptSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Cards moved to ${esc(moved.name)}</b><span>Each workspace now has its own board, and the ${moved.cards === 1 ? "card that was" : moved.cards + " cards that were"} here ${moved.cards === 1 ? "belongs" : "belong"} to ${esc(moved.name)}.</span></div><button class="bd-btn" type="button" data-act="adopted-ok">OK</button></div>`;
+  if (moved && moved.at !== S.adoptSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Cards moved to ${esc(moved.name)}</b><span>Each workspace has its own board now, and your ${moved.cards === 1 ? "card is" : moved.cards + " cards are"} on ${esc(moved.name)}'s.</span></div><button class="bd-btn" type="button" data-act="adopted-ok">OK</button></div>`;
   const g = gh();
-  if (g.state === "stopped" && g.why === "workspace") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues need a workspace</b><span>${syncWhy(g)}</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues here</button></div>`;
-  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : "Open settings"}</button>` : ""}</div>`;
+  if (g.state === "stopped" && g.why === "workspace") return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues need a workspace</b><span>${syncWhy(g)}</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues</button></div>`;
+  if (g.state === "stopped" && issuesHere()) return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : "Open settings"}</button>` : ""}</div>`;
   return "";
 }
 function needsHTML() {
