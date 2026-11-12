@@ -30,6 +30,23 @@ posted back as issue comments (`[board <id> · <agent>] …`) and flagged
 `mirrored`; older notes stay local so enabling the provider never spams.
 `github_api` overrides the API base for GitHub Enterprise Server.
 
+## One board per workspace
+
+Each workspace the Board is on in has its own board; the board's id is the
+workspace's id and its name the workspace's name. A tool call lands on the
+board of the workspace it comes from (`context.workspace`) and reaches
+another only by naming it (`board`, a workspace's name or id). The page
+opens one workspace's board at a time and remembers which. Dispatch starts
+a card's agent in the card's own workspace. The repository's issues go to
+one board: the only workspace with the Board on, or the one the person
+chooses on the page.
+
+An install from before 0.8.0 has one board, `main`, with no workspace. When
+one workspace has the Board on, that board becomes its board at the next
+tick, and the page says once that it did. With several, the page asks the
+person which workspace the cards belong to. Nothing is deleted; if the
+workspace already has cards of its own, the larger set keeps its numbers.
+
 ## Rules the tools enforce
 
 - Claim with lease; the holder renews by claiming again; an expired lease frees the card by itself.

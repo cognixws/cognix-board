@@ -36,6 +36,7 @@ const I = {
   gear: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
   columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
 };
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
@@ -67,7 +68,7 @@ const places = await doors.use("places");
 // What the person chose on this page, as opposed to D, what the store says.
 const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
   toast: null, ask: null, move: null, syncOpen: false, keysOpen: false, note: "", askText: "", askError: "",
-  focusCard: null, focusDrawer: false, fresh: null };
+  focusCard: null, focusDrawer: false, fresh: null, savedBoard: null, wsPick: null, adoptSeen: null };
 let D = null;            // the last good GET /board answer
 let failed = false;      // the last read failed
 let fails = 0;           // reads failed in a row
@@ -87,6 +88,23 @@ async function call(path, body) {
 const prank = { high: 0, medium: 1, low: 2 };
 const byPriority = (a, b) => (prank[a.priority] ?? 1) - (prank[b.priority] ?? 1) || a.id.localeCompare(b.id);
 const board = () => (D && D.boards && S.boardId ? D.boards[S.boardId] : null);
+// The boards the person can open: one per workspace Board is on in, with
+// cards or not yet, then any board left with no such workspace (the cards
+// from before each workspace had a board, or a workspace Board was switched
+// off in).
+function boardList() {
+  if (!D) return [];
+  const out = [], seen = {};
+  for (const w of D.workspaces || []) { out.push({ id: w.id, name: w.name }); seen[w.id] = true; }
+  for (const b of Object.values(D.boards || {})) if (!seen[b.id]) out.push({ id: b.id, name: b.workspace ? b.name : "No workspace", loose: !b.workspace });
+  return out;
+}
+const boardName = () => { const b = boardList().find((x) => x.id === S.boardId); return b ? b.name : ""; };
+// The cards no workspace has taken, and the workspaces that could.
+const looseBoard = () => (D ? Object.values(D.boards || {}).find((b) => !b.workspace) : null);
+const onWs = () => (D && Array.isArray(D.workspaces) ? D.workspaces : []);
+const wsPick = () => { const w = onWs(); return w.some((x) => x.id === S.wsPick) ? S.wsPick : w.some((x) => x.id === S.boardId) ? S.boardId : w[0] ? w[0].id : ""; };
+const wsSelect = (label) => `<select class="pc-select" id="bd-ws-pick" aria-label="${label}">${onWs().map((w) => `<option value="${esc(w.id)}" ${w.id === wsPick() ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select>`;
 const cards = () => { const b = board(); return b ? Object.values(b.cards || {}) : []; };
 const byId = (id) => { const b = board(); return b ? b.cards[id] : undefined; };
 const wip = () => (D && D.wip_limit) || 2;
@@ -258,7 +276,9 @@ function boardHTML() {
     return `<div class="bd-board" aria-busy="true">${STAGES.map((s, i) => `<section class="bd-lane ${i === 2 ? "is-current" : ""}"><h2 class="bd-lane-head">${glyph(s.id)}<span>${s.name}</span></h2><div class="bd-lane-body">${sk(92)}${i % 2 ? sk(116) : sk(72)}</div></section>`).join("")}</div>`;
   }
   if (!cards().length) {
-    return `<div class="bd-board"><div class="bd-empty"><h2>No cards yet</h2><p>GitHub issues and agents add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
+    // Board is on in no workspace and nothing is stored: there is no board to add a card to.
+    if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
+    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>GitHub issues and agents add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
   }
   if (!cards().filter(matches).length) {
     return `<div class="bd-board"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
@@ -355,19 +375,28 @@ function syncChip() {
   const name = g.repo ? `<span>${esc(g.repo)}</span>` : "<span>GitHub</span>";
   if (failed) return `<span class="bd-sync">${GH}${name}</span>`;
   const ok = g.state === "ok";
-  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="sync" aria-haspopup="dialog" aria-expanded="${S.syncOpen}">${GH}${name}${ok ? "" : '<i class="bd-sync-dot"></i>'}<span>${ok ? (g.lastOk ? ago(g.lastOk) : "Waiting for the first sync") : g.why === "settings" ? "Sync paused" : g.why === "token" ? "Sync stopped" : "Trying again"}</span></button>`;
+  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="sync" aria-haspopup="dialog" aria-expanded="${S.syncOpen}">${GH}${name}${ok ? "" : '<i class="bd-sync-dot"></i>'}<span>${ok ? (g.lastOk ? ago(g.lastOk) : "Waiting for the first sync") : g.why === "settings" || g.why === "workspace" ? "Sync paused" : g.why === "token" ? "Sync stopped" : "Trying again"}</span></button>`;
 }
 // Why the sync stopped, as the one sentence the banner and the popover share.
 function syncWhy(g) {
   // With the door the button takes the person there; without it the sentence says where.
   if (g.why === "settings") return "COGNIX[WS] couldn't open the settings saved for Board, so GitHub sync is paused." + (places ? "" : " Open Extensions, then Board, to check them.");
   if (g.why === "token") return "GitHub refused the saved access token, so new issues aren't arriving." + (places ? "" : " Enter a new token in Extensions, under Board.");
+  if (g.why === "workspace") return `Board is on in ${onWs().length} workspaces, so choose the one that gets the issues${g.repo ? " from " + g.repo : ""}.`;
   return "The last sync failed, so new issues may be missing. Board tries again within 5 minutes.";
 }
 function bannerHTML() {
   if (!D) return "";
   if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("alert")}<div class="bd-banner-text"><b>Board stopped running on this computer</b><span>These cards were read ${ago(lastGoodAt)}, and changes won't save until it runs again.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
+  // The cards from before each workspace had a board: with several
+  // workspaces the person says whose they are; after either path the page
+  // says once where they went.
+  const loose = looseBoard(), n = loose ? Object.keys(loose.cards || {}).length : 0;
+  if (loose && n && onWs().length > 1) return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${n === 1 ? "1 card belongs" : n + " cards belong"} to no workspace</b><span>Each workspace now has its own board, so choose the one ${n === 1 ? "this card belongs" : "these cards belong"} to.</span></div>${wsSelect("Workspace for these cards")}<button class="bd-btn" type="button" data-act="adopt">Move cards</button></div>`;
+  const moved = D.adopted;
+  if (moved && moved.at !== S.adoptSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Cards moved to ${esc(moved.name)}</b><span>Each workspace now has its own board, and the ${moved.cards === 1 ? "card that was" : moved.cards + " cards that were"} here ${moved.cards === 1 ? "belongs" : "belong"} to ${esc(moved.name)}.</span></div><button class="bd-btn" type="button" data-act="adopted-ok">OK</button></div>`;
   const g = gh();
+  if (g.state === "stopped" && g.why === "workspace") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues need a workspace</b><span>${syncWhy(g)}</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues here</button></div>`;
   if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : "Open settings"}</button>` : ""}</div>`;
   return "";
 }
@@ -486,13 +515,13 @@ function render() {
   root.querySelectorAll("[data-keep]").forEach((el) => { scroll[el.dataset.keep] = [el.scrollTop, el.scrollLeft]; });
 
   const narrow = isNarrow();
-  const boards = D ? Object.values(D.boards || {}) : [];
-  const pick = boards.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Board">${boards.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : "";
+  const list = boardList();
+  const pick = list.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Workspace">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : list.length === 1 && !list[0].loose ? `<span class="bd-ws" title="Workspace">${esc(list[0].name)}</span>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${pick}${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><h1 class="bd-title">Board</h1><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
+  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><div class="bd-headline"><h1 class="bd-title">Board</h1>${pick}</div><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
@@ -668,6 +697,9 @@ function act(name, el) {
     // Door P. The call is made inside the click, which is what the host checks.
     case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
     case "inbox": { const c = byId(id), h = c ? [...history(c)].reverse().find((x) => String(x.event).startsWith("dispatch: filed")) : null; go(places.inbox(h && h.inbox ? h.inbox : undefined)); break; }
+    case "adopt": chooseWorkspace("/adopt", (name) => "Cards moved to " + name, true); break;
+    case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false); break;
+    case "adopted-ok": S.adoptSeen = D && D.adopted ? D.adopted.at : null; if (pageState && S.adoptSeen) pageState.set("adopted-seen", S.adoptSeen).catch(() => {}); render(); break;
     case "settings": S.syncOpen = false; go(places.settings()); render(); break;
     case "undo": { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); } break; }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;
@@ -713,10 +745,30 @@ root.addEventListener("input", (e) => {
   else if (e.target.id === "bd-note") S.note = e.target.value;
   else if (e.target.id === "bd-ask") S.askText = e.target.value;
 });
+function openBoard(id) {
+  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.expanded = {};
+  if (pageState) pageState.set("board", id).catch(() => {});
+}
 root.addEventListener("change", (e) => {
+  if (e.target.id === "bd-ws-pick") { S.wsPick = e.target.value; return; }
   if (e.target.id !== "bd-board-pick") return;
-  S.boardId = e.target.value; S.open = null; S.q = ""; S.tab = null; S.expanded = {}; render();
+  openBoard(e.target.value); render();
 });
+// The person's choice of a workspace: for the cards no workspace has, or for
+// the repository's issues. The page then opens that workspace's board.
+async function chooseWorkspace(path, said, seen) {
+  const id = wsPick(), w = onWs().find((x) => x.id === id);
+  if (!w) return;
+  try {
+    await call(path, { workspace: id });
+    openBoard(id);
+    await refresh(true);
+    // The person just moved the cards: the page does not tell them again.
+    if (seen && D && D.adopted) { S.adoptSeen = D.adopted.at; if (pageState) pageState.set("adopted-seen", S.adoptSeen).catch(() => {}); }
+    toast(said(w.name));
+  } catch (e) { toast(e.message); }
+  render();
+}
 
 /* ── New card ─────────────────────────────────────────────── */
 const pri = document.getElementById("bd-f-pri");
@@ -809,6 +861,8 @@ function setDoneOpen(v) {
 if (pageState) {
   try { const e = await pageState.get("done-open"); if (e && e.value === true) S.doneOpen = true; } catch { /* starts folded */ }
   try { const e = await pageState.get("view"); if (e && e.value === "list") S.view = "list"; } catch { /* starts as the board */ }
+  try { const e = await pageState.get("board"); if (e && typeof e.value === "string") S.savedBoard = e.value; } catch { /* opens the first board */ }
+  try { const e = await pageState.get("adopted-seen"); if (e && typeof e.value === "string") S.adoptSeen = e.value; } catch { /* says it once more */ }
 }
 
 let reading = false, again = false;
@@ -820,8 +874,13 @@ async function refresh(force) {
     const fresh = await call("/board");
     const json = JSON.stringify(fresh), was = failed;
     D = fresh; failed = false; fails = 0; lastGoodAt = new Date().toISOString();
-    const ids = Object.keys(fresh.boards || {});
-    if (!S.boardId || !fresh.boards[S.boardId]) S.boardId = fresh.boards && fresh.boards.main ? "main" : ids[0] || null;
+    // The board the person left open, else a workspace's board with cards, else the first.
+    const list = boardList();
+    if (!S.boardId || !list.some((b) => b.id === S.boardId)) {
+      const has = (b) => fresh.boards[b.id] && Object.keys(fresh.boards[b.id].cards || {}).length;
+      const withCards = list.find((b) => !b.loose && has(b)) || list.find(has);
+      S.boardId = list.some((b) => b.id === S.savedBoard) ? S.savedBoard : (withCards || list[0] || { id: null }).id;
+    }
     if (S.open && !byId(S.open)) S.open = null;
     if (force || was || json !== lastJson) { lastJson = json; render(); }
   } catch {

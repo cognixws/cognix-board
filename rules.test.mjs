@@ -1,23 +1,29 @@
 // Board rules and page endpoints: node --test examples/extensions/board/rules.test.mjs
-import { test } from "node:test";
+import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { ops, load, save, parseControllers, mayControl, COLUMNS } from "./rules.mjs";
-import { createHandler, agentsOnCards, githubView, dispatchWorkspace, dispatchPass } from "./process.mjs";
+import { ops, load, save, parseControllers, mayControl, adopt, findBoard, COLUMNS } from "./rules.mjs";
+import { createHandler, agentsOnCards, githubView, onWorkspaces, tidyBoards, syncBoard, dispatchPass } from "./process.mjs";
 
 const NOW = "2026-10-29T12:00:00.000Z";
+// The workspace the seeded board belongs to.
+const WS = "ws-picode";
+// Every store of a test lives in a folder of its own, removed when the file ends.
+const made = [];
+const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-test-")); made.push(dir); return dir; };
+after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
 const who = { agent: "tester", wipLimit: 2, now: NOW };
 
 function seed(over = {}) {
   return {
     boards: {
-      main: {
-        id: "main", name: "main", seq: 3, cards: {
+      [WS]: {
+        id: WS, name: "PiCode", workspace: WS, seq: 3, cards: {
           "001": { id: "001", title: "first", body: "", source: "github:o/r#1", labels: [], priority: "high",
             column: "ready", assignee: null, blockedBy: [], updatedAt: NOW, history: [] },
           "002": { id: "002", title: "second", body: "", source: null, labels: [], priority: "medium",
@@ -38,7 +44,7 @@ test("claim refuses unknown, blocked, claimed and over-WIP", () => {
   assert.throws(() => ops.claim(store, { card: "003" }, who), /claimed by a1/);
   const store2 = seed();
   ops.claim(store2, { card: "001" }, who); // doing now holds 001 + 003 = the cap
-  store2.boards.main.cards["002"].blockedBy = []; // the WIP refusal needs an unblocked card
+  store2.boards[WS].cards["002"].blockedBy = []; // the WIP refusal needs an unblocked card
   assert.throws(() => ops.claim(store2, { card: "002" }, { ...who }), /at its limit of 2/);
 });
 
@@ -54,7 +60,7 @@ test("claim moves to doing with a bounded lease and records it", () => {
 
 test("the holder claiming again renews the lease; another agent is still refused", () => {
   const store = seed();
-  const card = store.boards.main.cards["003"];
+  const card = store.boards[WS].cards["003"];
   card.column = "review"; // a renewal leaves the card where it is
   const before = card.assignee.since;
   ops.claim(store, { card: "001" }, who); // doing is at its limit of 2 only if 003 counts; it is in review
@@ -69,7 +75,7 @@ test("the holder claiming again renews the lease; another agent is still refused
 
 test("an expired claim is taken again through the normal claim, limit included", () => {
   const store = seed();
-  const card = store.boards.main.cards["003"];
+  const card = store.boards[WS].cards["003"];
   card.assignee.leaseUntil = new Date(Date.now() - 60000).toISOString();
   const again = ops.claim(store, { card: "003" }, { ...who, agent: "a1" });
   assert.equal(again.history.at(-1).event, "claimed for 45m");
@@ -78,7 +84,7 @@ test("an expired claim is taken again through the normal claim, limit included",
 
 test("a decision card closes with its answer, any other card still needs the merge", () => {
   const store = seed();
-  store.boards.main.cards["001"].labels = ["decision"];
+  store.boards[WS].cards["001"].labels = ["decision"];
   assert.throws(() => ops.move(store, { card: "001", to: "done" }, who), /decided: <answer>/);
   assert.throws(() => ops.move(store, { card: "001", to: "done", reason: "decided:" }, who), /decided: <answer>/);
   const card = ops.move(store, { card: "001", to: "done", reason: "decided: keep the Inbox approval" }, who);
@@ -108,25 +114,27 @@ test("comment appends a note event", () => {
   assert.equal(card.history.at(-1).event, "note: progress");
 });
 
-test("create is idempotent per external source and seeds a missing board", () => {
+test("create is idempotent per external source; a workspace's first card makes its board", () => {
   const store = seed();
-  const { card, duplicate } = ops.create(store, { board: "main", title: "x", source: "github:o/r#9" }, who);
+  const { card, duplicate } = ops.create(store, { board: WS, title: "x", source: "github:o/r#9" }, who);
   assert.equal(duplicate, false);
   assert.equal(card.column, "backlog");
-  const again = ops.create(store, { board: "main", title: "x", source: "github:o/r#9" }, who);
+  const again = ops.create(store, { board: WS, title: "x", source: "github:o/r#9" }, who);
   assert.equal(again.duplicate, true);
   assert.equal(again.card.id, card.id);
-  const onNew = ops.create(store, { board: "fresh", title: "y" }, who);
+  const onNew = ops.create(store, { title: "y" }, { ...who, workspace: "ws-fresh" });
   assert.equal(onNew.card.id, "001");
-  assert.ok(store.boards.fresh);
+  assert.deepEqual([store.boards["ws-fresh"].id, store.boards["ws-fresh"].workspace], ["ws-fresh", "ws-fresh"]);
+  // A board nobody has is not made by naming it.
+  assert.throws(() => ops.create(store, { board: "fresh", title: "y" }, who), /Unknown board fresh\. Boards: PiCode, ws-fresh\./);
 });
 
 test("next picks the unclaimed, unblocked ready card by priority", () => {
   const store = seed();
   const pick = ops.next(store, {});
   assert.equal(pick.id, "001"); // 002 is blocked by 001, ready wins over claimed doing
-  const store2 = seed({ boards: { main: { ...seed().boards.main } } });
-  store2.boards.main.cards["001"].column = "doing";
+  const store2 = seed({ boards: { [WS]: { ...seed().boards[WS] } } });
+  store2.boards[WS].cards["001"].column = "doing";
   assert.equal(ops.next(store2, {}), null);
 });
 
@@ -138,7 +146,7 @@ test("list filters by column", () => {
 });
 
 async function withServer(t, secret) {
-  const dir = mkdtempSync(join(tmpdir(), "board-test-"));
+  const dir = tmp();
   const server = http.createServer(createHandler({ dataDir: dir, secret, onSync: async () => {} }));
   t.after(() => server.close());
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
@@ -151,13 +159,13 @@ test("GET /board returns boards, sync and the WIP limit", async (t) => {
   const r = await fetch(new URL("/board", url));
   assert.equal(r.status, 200);
   const body = await r.json();
-  assert.equal(body.boards.main.cards["001"].title, "first");
+  assert.equal(body.boards[WS].cards["001"].title, "first");
   assert.equal(body.wip_limit, 2);
   assert.ok("sync" in body);
 });
 
 test("GET /board joins only the agents the cards name, and says null when the host has none", async (t) => {
-  const dir = mkdtempSync(join(tmpdir(), "board-test-"));
+  const dir = tmp();
   const all = { a1: { name: "Kepler", cli: "claude-code", state: "working", running: true }, other: { name: "Elsewhere", cli: "codex", state: "idle", running: true } };
   let answer = all;
   const server = http.createServer(createHandler({ dataDir: dir, secret: "", onSync: async () => {}, agents: async () => answer }));
@@ -174,7 +182,7 @@ test("GET /board joins only the agents the cards name, and says null when the ho
 
 test("agentsOnCards keeps the holder and the history's authors", () => {
   const store = seed();
-  store.boards.main.cards["001"].history = [{ at: NOW, by: "writer", event: "note: x" }, { at: NOW, by: "owner (page)", event: "created" }];
+  store.boards[WS].cards["001"].history = [{ at: NOW, by: "writer", event: "note: x" }, { at: NOW, by: "owner (page)", event: "created" }];
   const all = { a1: { name: "A" }, writer: { name: "W" }, unused: { name: "U" } };
   assert.deepEqual(Object.keys(agentsOnCards(store, all)).sort(), ["a1", "writer"]);
   assert.equal(agentsOnCards(store, null), null);
@@ -194,25 +202,25 @@ test("githubView says off, ok or stopped with the reason", () => {
   assert.deepEqual(githubView(store, { providers: [{ id: "github:o/r" }], lastError: null, lastOk: NOW }), { state: "ok", repo: "o/r", lastOk: NOW, issues: 7 });
 });
 
-test("dispatch goes only to a workspace the Board is on in", () => {
-  assert.equal(dispatchWorkspace([{ id: "real", extensionOn: false }, { id: "smoke", extensionOn: true }]), "smoke");
-  assert.equal(dispatchWorkspace([{ id: "real", extensionOn: false }]), null);
-  assert.equal(dispatchWorkspace(undefined), null);
+test("only the workspaces the Board is on in count, by id and name", () => {
+  assert.deepEqual(onWorkspaces([{ id: "real", name: "Real", extensionOn: false }, { id: "smoke", name: "Smoke", path: "/x", extensionOn: true }]), [{ id: "smoke", name: "Smoke" }]);
+  assert.deepEqual(onWorkspaces([{ id: "real", extensionOn: false }]), []);
+  assert.deepEqual(onWorkspaces(undefined), []);
 });
 
 test("POST /card creates through the shared rules; POST /move enforces the merge rule", async (t) => {
   const { server, url, dir } = await withServer(t, "");
   save(dir, seed());
-  const made = await fetch(new URL("/card", url), { method: "POST", body: JSON.stringify({ board: "main", title: "from the page" }) });
+  const made = await fetch(new URL("/card", url), { method: "POST", body: JSON.stringify({ board: WS, title: "from the page" }) });
   assert.equal(made.status, 200);
   const { card } = await made.json();
   assert.equal(card.column, "backlog");
-  assert.equal((await (await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: "main", card: card.id, to: "done" }) })).json()).error,
+  assert.equal((await (await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: card.id, to: "done" }) })).json()).error,
     "Done needs an observed merge: pass reason as in merge <revision>.");
-  const ok = await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: "main", card: card.id, to: "done", reason: "merge a1b2c3d" }) });
+  const ok = await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: card.id, to: "done", reason: "merge a1b2c3d" }) });
   assert.equal(ok.status, 200);
   const store = JSON.parse(readFileSync(join(dir, "boards.json"), "utf8"));
-  assert.equal(store.boards.main.cards[card.id].column, "done");
+  assert.equal(store.boards[WS].cards[card.id].column, "done");
 });
 
 test("writes demand the proxy secret when one is set", async (t) => {
@@ -234,7 +242,7 @@ test("GET /status still answers and unknown paths 404", async (t) => {
 });
 
 test("load repairs a corrupt store file", () => {
-  const dir = mkdtempSync(join(tmpdir(), "board-test-"));
+  const dir = tmp();
   writeFileSync(join(dir, "boards.json"), "{not json");
   assert.deepEqual(load(dir), { boards: {} });
 });
@@ -255,13 +263,13 @@ const EXECUTE = fileURLToPath(new URL("./execute.mjs", import.meta.url));
 const BOSS = "admin-7be757ca9efe5c94", HAND = "worker-0a1b2c3d4e5f6a7b";
 
 // One real tool call: the request the host writes on the executor's stdin.
-function tool(dir, name, args, agent, controllers) {
-  const req = { protocol: "picode-tools/1", capability: "board", tool: name, arguments: args, context: { dataDir: dir, agent }, settings: controllers === undefined ? {} : { controllers } };
+function tool(dir, name, args, agent, controllers, workspace = WS) {
+  const req = { protocol: "picode-tools/1", capability: "board", tool: name, arguments: args, context: { dataDir: dir, agent, workspace }, settings: controllers === undefined ? {} : { controllers } };
   const run = spawnSync(process.execPath, [EXECUTE], { input: JSON.stringify(req), encoding: "utf8" });
   const out = JSON.parse(run.stdout);
   return { text: out.content[0].text, refused: !!out.isError, data: out.structuredContent };
 }
-const seeded = () => { const dir = mkdtempSync(join(tmpdir(), "board-test-")); save(dir, seed()); return dir; };
+const seeded = () => { const dir = tmp(); save(dir, seed()); return dir; };
 const stored = (dir) => readFileSync(join(dir, "boards.json"), "utf8");
 
 test("the controllers setting reads ids apart by commas or spaces, once each", () => {
@@ -344,7 +352,7 @@ test("row: any agent reads and notes whatever the list says, and list and next s
   assert.equal(tool(dir, "next", { labels: ["nope"] }, HAND, BOSS).text, `No ready card.\nCards on this board are controlled by ${BOSS}. You can read them (list, next) and write a note on one (comment).`);
   const note = tool(dir, "comment", { card: "003", text: "Halfway." }, HAND, BOSS);
   assert.equal(note.refused, false);
-  const last = JSON.parse(stored(dir)).boards.main.cards["003"].history.at(-1);
+  const last = JSON.parse(stored(dir)).boards[WS].cards["003"].history.at(-1);
   assert.deepEqual([last.by, last.event], [HAND, "note: Halfway."]);
   // A controller's list carries no aside.
   assert.doesNotMatch(tool(dir, "list", {}, BOSS, BOSS).text, /controlled by/);
@@ -362,7 +370,7 @@ test("row: the person on the page creates, moves, notes and releases whatever th
   assert.equal(await post("/move", { card: "001", to: "doing" }), 200);
   assert.equal(await post("/comment", { card: "001", text: "mine" }), 200);
   assert.equal(await post("/release", { card: "003" }), 200);
-  const cards = JSON.parse(stored(dir)).boards.main.cards;
+  const cards = JSON.parse(stored(dir)).boards[WS].cards;
   assert.deepEqual([cards["001"].column, cards["003"].column, cards["004"].title], ["doing", "ready", "from the page"]);
   // The page learns who controls, with the names it can show.
   const board = await (await fetch(url + "/board")).json();
@@ -376,13 +384,13 @@ test("row: the dispatch pass files and marks a ready card whatever the list says
     const dir = seeded();
     const asked = [];
     const call = async (path, opts) => {
-      if (path === "/api/ext/v1/workspaces") return { workspaces: [{ id: "real", extensionOn: false }, { id: "smoke", extensionOn: true }] };
+      if (path === "/api/ext/v1/workspaces") return { workspaces: [{ id: "real", extensionOn: false }, { id: WS, name: "PiCode", extensionOn: true }] };
       asked.push(opts.body);
       return { dispatch: { status: "launched", agentId: HAND } };
     };
     await dispatchPass({ dataDir: dir, call, settings: async () => ({ values: { dispatch_template: "tpl-1", controllers } }) });
-    assert.deepEqual(asked.map((b) => [b.card, b.workspaceId, b.template]), [["001", "smoke", "tpl-1"]]);
-    const card = JSON.parse(stored(dir)).boards.main.cards["001"];
+    assert.deepEqual(asked.map((b) => [b.card, b.workspaceId, b.template]), [["001", WS, "tpl-1"]]);
+    const card = JSON.parse(stored(dir)).boards[WS].cards["001"];
     assert.equal(card.history.at(-1).event, `dispatch: launched ${HAND}`);
     assert.equal(card.column, "ready");
     // A second pass does not dispatch the card again.
@@ -392,4 +400,198 @@ test("row: the dispatch pass files and marks a ready card whatever the list says
     assert.equal(tool(dir, "claim", { card: "001" }, HAND, controllers).refused, controllers !== "");
     assert.equal(tool(dir, "comment", { card: "001", text: "Started." }, HAND, controllers).refused, false);
   }
+});
+
+// One board per workspace (slice S5). One test per row of the table in
+// docs/plans/board-extension.md, "S5: one board per workspace".
+const OTHER = "ws-site";
+const card = (id, title, more = {}) => ({ id, title, body: "", source: null, labels: [], priority: "medium", column: "backlog", assignee: null, blockedBy: [], updatedAt: NOW, history: [], ...more });
+// Two workspaces with a board each: PiCode (the seed) and Site.
+function two() {
+  const store = seed();
+  store.boards[OTHER] = { id: OTHER, name: "Site", workspace: OTHER, seq: 1, cards: { "001": card("001", "site card", { column: "ready" }) } };
+  const dir = tmp(); save(dir, store); return dir;
+}
+// The store of an install from before 0.8.0: one board, "main", no workspace.
+function old(cards = 3) {
+  const store = seed();
+  const b = store.boards[WS];
+  delete store.boards[WS];
+  store.boards.main = { id: "main", name: "main", seq: cards, cards: Object.fromEntries(Object.entries(b.cards).slice(0, cards)) };
+  return store;
+}
+const ON1 = [{ id: WS, name: "PiCode" }];
+const ON2 = [{ id: WS, name: "PiCode" }, { id: OTHER, name: "Site" }];
+
+test("row: a call with no board lands on the board of its caller's workspace", () => {
+  const dir = two();
+  const mine = tool(dir, "list", {}, "a1", undefined, OTHER);
+  assert.deepEqual(mine.data.cards.map((c) => c.title), ["site card"]);
+  assert.equal(tool(dir, "next", {}, "a1", undefined, OTHER).data.card.title, "site card");
+  assert.equal(tool(dir, "create", { title: "second" }, "a1", undefined, OTHER).text, "Created 002 in backlog.");
+  assert.match(tool(dir, "claim", { card: "001" }, "a1", undefined, OTHER).text, /^Claimed 001/);
+  const store = JSON.parse(stored(dir));
+  assert.equal(store.boards[OTHER].cards["001"].column, "doing");
+  // The other workspace's card 001 is untouched, and so is its count.
+  assert.deepEqual([store.boards[WS].cards["001"].column, Object.keys(store.boards[WS].cards).length], ["ready", 3]);
+});
+
+test("row: a workspace with no board yet reads none, and its first card makes the board", () => {
+  const dir = seeded();
+  assert.equal(tool(dir, "list", {}, "a1", undefined, OTHER).text, "No cards.");
+  assert.equal(tool(dir, "next", {}, "a1", undefined, OTHER).text, "No ready card.");
+  assert.match(tool(dir, "claim", { card: "001" }, "a1", undefined, OTHER).text, /^Unknown card 001/);
+  assert.equal(tool(dir, "create", { title: "first here" }, "a1", undefined, OTHER).text, "Created 001 in backlog.");
+  const b = JSON.parse(stored(dir)).boards[OTHER];
+  assert.deepEqual([b.id, b.workspace, Object.keys(b.cards)], [OTHER, OTHER, ["001"]]);
+});
+
+test("row: another workspace's board only when the call names it, by id or by name, and the controllers rule holds there", () => {
+  const dir = two();
+  assert.deepEqual(tool(dir, "list", { board: WS }, "a1", undefined, OTHER).data.cards.map((c) => c.id), ["001", "002", "003"]);
+  assert.deepEqual(tool(dir, "list", { board: "picode" }, "a1", undefined, OTHER).data.cards.map((c) => c.id), ["001", "002", "003"]);
+  assert.equal(tool(dir, "comment", { board: "PiCode", card: "001", text: "from the site" }, "a1", BOSS, OTHER).text, "Noted on 001.");
+  const before = stored(dir);
+  assert.match(tool(dir, "move", { board: "PiCode", card: "001", to: "review" }, "a1", BOSS, OTHER).text, /^Cards on this board are controlled by/);
+  assert.equal(stored(dir), before);
+  assert.equal(tool(dir, "move", { board: "PiCode", card: "001", to: "review" }, BOSS, BOSS, OTHER).text, "Moved 001 to review.");
+  assert.equal(JSON.parse(stored(dir)).boards[OTHER].cards["001"].column, "ready");
+});
+
+test("row: a board nobody has, or a name two boards share, is refused with the boards there are", () => {
+  const dir = two();
+  const before = stored(dir);
+  for (const name of ["list", "next", "create", "claim", "move", "comment", "release"]) {
+    const out = tool(dir, name, { board: "nope", card: "001", title: "x", to: "ready", text: "x" }, "a1");
+    assert.deepEqual([out.refused, out.text], [true, "Unknown board nope. Boards: PiCode, Site."], name);
+  }
+  assert.equal(stored(dir), before);
+  const store = JSON.parse(before);
+  store.boards[OTHER].name = "PiCode";
+  assert.equal(findBoard(store, "picode"), null);
+  assert.equal(findBoard(store, OTHER), OTHER);
+});
+
+test("row: an agent in no workspace must name the board", () => {
+  const dir = two();
+  const before = stored(dir);
+  for (const name of ["list", "next", "create", "claim", "move", "comment", "release"]) {
+    const out = tool(dir, name, { card: "001", title: "x", to: "ready", text: "x" }, "a1", undefined, "");
+    assert.deepEqual([out.refused, out.text], [true, "This agent is in no workspace, so say which board: pass board with a workspace's name. Boards: PiCode, Site."], name);
+  }
+  assert.equal(stored(dir), before);
+  assert.deepEqual(tool(dir, "list", { board: "Site" }, "a1", undefined, "").data.cards.map((c) => c.title), ["site card"]);
+});
+
+test("row: the old board goes to the workspace when only one has the Board on", () => {
+  const store = old();
+  store.sync = { github: { repo: "o/r" } };
+  assert.equal(tidyBoards(store, ON1, NOW), true);
+  assert.deepEqual(Object.keys(store.boards), [WS]);
+  const b = store.boards[WS];
+  assert.deepEqual([b.id, b.name, b.workspace, b.seq, Object.keys(b.cards)], [WS, "PiCode", WS, 3, ["001", "002", "003"]]);
+  assert.deepEqual(store.adopted, { board: WS, name: "PiCode", cards: 3, at: NOW });
+  assert.equal(store.sync.github.board, WS);
+  // Nothing more to do the next time; a renamed workspace renames its board.
+  assert.equal(tidyBoards(store, ON1, NOW), false);
+  assert.equal(tidyBoards(store, [{ id: WS, name: "COGNIX" }], NOW), true);
+  assert.equal(store.boards[WS].name, "COGNIX");
+});
+
+test("row: with several workspaces, none, or the host away, the old board waits for the person", () => {
+  for (const on of [ON2, [], null]) {
+    const store = old();
+    assert.equal(tidyBoards(store, on, NOW), false);
+    assert.deepEqual([Object.keys(store.boards), store.adopted], [["main"], undefined]);
+  }
+});
+
+test("row: the person chooses the workspace of the old cards on the page; the page is told once", async (t) => {
+  const dir = tmp(); save(dir, old());
+  let on = ON2;
+  const server = http.createServer(createHandler({ dataDir: dir, secret: "s", onSync: async () => {}, agents: async () => null, workspaces: async () => on }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + server.address().port;
+  const post = async (path, body, secret = "s") => { const r = await fetch(url + path, { method: "POST", headers: { "x-picode-proxy-secret": secret }, body: JSON.stringify(body) }); return [r.status, await r.json()]; };
+  let board = await (await fetch(url + "/board")).json();
+  assert.deepEqual([board.workspaces, board.adopted, Object.keys(board.boards)], [ON2, null, ["main"]]);
+  assert.equal((await post("/adopt", { workspace: WS }, "wrong"))[0], 403);
+  assert.deepEqual(await post("/adopt", { workspace: "ws-off" }), [400, { error: "Choose a workspace the Board is on in." }]);
+  assert.deepEqual(await post("/adopt", { workspace: WS }), [200, { ok: true, board: WS }]);
+  board = await (await fetch(url + "/board")).json();
+  assert.deepEqual([Object.keys(board.boards), board.adopted.name, board.adopted.cards, board.boards[WS].workspace], [[WS], "PiCode", 3, WS]);
+  assert.deepEqual(await post("/adopt", { workspace: OTHER }), [400, { error: "These cards already belong to a workspace." }]);
+  // The first card on a workspace with no board makes it, from the page too.
+  assert.equal((await post("/card", { board: OTHER, title: "site, from the page" }))[0], 200);
+  assert.equal((await post("/card", { board: "ws-off", title: "nowhere" }))[1].error, "Unknown board ws-off. Boards: PiCode, Site.");
+  const store = JSON.parse(stored(dir));
+  assert.deepEqual([store.boards[OTHER].name, store.boards[OTHER].workspace, Object.keys(store.boards[OTHER].cards)], ["Site", OTHER, ["001"]]);
+  on = null; // the host away: the page keeps what it has
+  assert.equal((await (await fetch(url + "/board")).json()).workspaces, null);
+});
+
+test("row: a workspace that already has cards takes the old board; the larger set keeps its numbers", () => {
+  // The old board is larger: its cards keep their numbers, the workspace's own go after.
+  const a = old();
+  a.boards[WS] = { id: WS, name: "PiCode", workspace: WS, seq: 2, cards: { "001": card("001", "made meanwhile"), "002": card("002", "waits for the first", { blockedBy: ["001"] }) } };
+  adopt(a, "main", ON1[0], NOW);
+  const b = a.boards[WS];
+  assert.deepEqual(Object.values(b.cards).map((c) => [c.id, c.title]), [["001", "first"], ["002", "second"], ["003", "third"], ["004", "made meanwhile"], ["005", "waits for the first"]]);
+  assert.deepEqual([b.seq, b.cards["005"].blockedBy, b.cards["004"].history.at(-1).event, b.cards["002"].blockedBy], [5, ["004"], "renumbered from 001", ["001"]]);
+  // The workspace's own set is larger: it keeps its numbers, the old cards go after.
+  const c = old(1);
+  c.boards[WS] = { id: WS, name: "PiCode", workspace: WS, seq: 2, cards: { "001": card("001", "mine"), "002": card("002", "mine too") } };
+  adopt(c, "main", ON1[0], NOW);
+  assert.deepEqual(Object.values(c.boards[WS].cards).map((x) => [x.id, x.title]), [["001", "mine"], ["002", "mine too"], ["003", "first"]]);
+  assert.deepEqual([c.adopted.cards, Object.keys(c.boards)], [1, [WS]]);
+  assert.throws(() => adopt(c, WS, ON1[0], NOW), /already belong to a workspace/);
+});
+
+test("row: the repository's issues go to the recorded board, else the old board, else the only workspace", () => {
+  const at = (store, on) => syncBoard(store, on);
+  const recorded = seed({ sync: { github: { board: WS } } });
+  assert.equal(at(recorded, ON2), WS);
+  assert.equal(at({ boards: {}, sync: { github: { board: OTHER } } }, ON2), OTHER); // chosen, its board not made yet
+  assert.equal(at({ boards: {}, sync: { github: { board: "ws-gone" } } }, ON2), null); // the chosen workspace is gone
+  assert.equal(at(old(), ON2), "main"); // as before, until the person chooses its workspace
+  assert.equal(at(seed(), ON1), WS);
+  assert.equal(at({ boards: {} }, ON1), WS);
+  assert.equal(at(seed(), ON2), null);
+  assert.equal(at(seed(), null), null);
+  assert.deepEqual(githubView(seed(), { providers: [], lastError: "workspace: o/r", lastErrorCode: null }), { state: "stopped", why: "workspace", repo: "o/r", lastOk: null });
+});
+
+test("row: the person chooses the workspace the issues go to", async (t) => {
+  const dir = seeded();
+  let synced = 0;
+  const server = http.createServer(createHandler({ dataDir: dir, secret: "", onSync: async () => { synced += 1; }, agents: async () => null, workspaces: async () => ON2 }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = "http://127.0.0.1:" + server.address().port;
+  const post = async (body) => { const r = await fetch(url + "/sync-board", { method: "POST", body: JSON.stringify(body) }); return [r.status, await r.json()]; };
+  assert.deepEqual(await post({ workspace: "ws-off" }), [400, { error: "Choose a workspace the Board is on in." }]);
+  assert.deepEqual(await post({ workspace: OTHER }), [200, { ok: true, board: OTHER }]);
+  const store = JSON.parse(stored(dir));
+  assert.deepEqual([store.sync.github.board, store.boards[OTHER].name, synced], [OTHER, "Site", 1]);
+  assert.equal(syncBoard(store, ON2), OTHER);
+});
+
+test("row: a ready card's agent starts in the card's own workspace, and only where the Board is on", async () => {
+  const dir = two();
+  const store = JSON.parse(stored(dir));
+  store.boards.main = { id: "main", name: "main", seq: 1, cards: { "001": card("001", "belongs nowhere yet", { column: "ready" }) } };
+  store.boards["ws-off"] = { id: "ws-off", name: "Off", workspace: "ws-off", seq: 1, cards: { "001": card("001", "its workspace is off", { column: "ready" }) } };
+  save(dir, store);
+  const asked = [];
+  const call = async (path, opts) => {
+    if (path === "/api/ext/v1/workspaces") return { workspaces: [{ id: WS, name: "PiCode", extensionOn: true }, { id: OTHER, name: "Site", extensionOn: true }, { id: "ws-off", name: "Off", extensionOn: false }] };
+    asked.push(opts.body);
+    return { dispatch: { status: "filed" }, inbox: "req-" + asked.length };
+  };
+  await dispatchPass({ dataDir: dir, call, settings: async () => ({ values: { dispatch_template: "tpl-1" } }) });
+  assert.deepEqual(asked.map((b) => [b.board, b.card, b.workspaceId]), [[WS, "001", WS], [OTHER, "001", OTHER]]);
+  const after = JSON.parse(stored(dir));
+  assert.deepEqual(after.boards[OTHER].cards["001"].history.at(-1), { at: after.boards[OTHER].cards["001"].history.at(-1).at, by: "board", event: "dispatch: filed for approval", inbox: "req-2" });
+  assert.deepEqual([after.boards.main.cards["001"].history, after.boards["ws-off"].cards["001"].history], [[], []]);
 });
