@@ -61,34 +61,34 @@ test("fetchIssues classifies auth and rate errors", async () => {
 
 test("syncStore creates, refreshes, closes and reopens", () => {
   const store = { boards: {} };
-  let r = syncStore(store, "o/r", [issue(1, { labels: [{ name: "p0" }] }), issue(2, { state: "closed" })], NOW);
+  let r = syncStore(store, "o/r", [issue(1, { labels: [{ name: "p0" }] }), issue(2, { state: "closed" })], "ws-1", NOW);
   assert.deepEqual(r, { created: 2, updated: 0, closed: 1, reopened: 0 });
-  const c1 = store.boards.main.cards["001"];
+  const c1 = store.boards["ws-1"].cards["001"];
   assert.equal(c1.column, "backlog");
   assert.equal(c1.priority, "high");
   assert.equal(c1.source, "github:o/r#1");
-  assert.equal(store.boards.main.cards["002"].column, "done");
+  assert.equal(store.boards["ws-1"].cards["002"].column, "done");
 
   // Refresh: agent state (column, assignee) survives; fields update.
   c1.column = "doing";
   c1.assignee = { agent: "a", since: NOW, leaseUntil: "2026-10-28T12:00:00.000Z" };
-  r = syncStore(store, "o/r", [issue(1, { title: "renamed", labels: [{ name: "p2" }] })], NOW);
+  r = syncStore(store, "o/r", [issue(1, { title: "renamed", labels: [{ name: "p2" }] })], "ws-1", NOW);
   assert.deepEqual(r, { created: 0, updated: 1, closed: 0, reopened: 0 });
   assert.equal(c1.column, "doing");
   assert.equal(c1.title, "renamed");
   assert.equal(c1.priority, "low");
 
   // Close then reopen transitions.
-  r = syncStore(store, "o/r", [issue(1, { state: "closed" })], NOW);
+  r = syncStore(store, "o/r", [issue(1, { state: "closed" })], "ws-1", NOW);
   assert.equal(r.closed, 1);
   assert.equal(c1.column, "done");
-  r = syncStore(store, "o/r", [issue(1)], NOW);
+  r = syncStore(store, "o/r", [issue(1)], "ws-1", NOW);
   assert.equal(r.reopened, 1);
   assert.equal(c1.column, "backlog");
 });
 
-test("mirrorableNotes takes only fresh unmirrored agent notes", () => {
-  const store = { boards: { main: { cards: {
+test("mirrorableNotes takes only fresh unmirrored agent notes, from every board", () => {
+  const store = { boards: { "ws-2": { cards: { "001": { id: "001", source: "github:o/r#7", history: [{ at: NOW, by: "a", event: "note: on another workspace's board" }] } } }, "ws-1": { cards: {
     "001": { id: "001", source: "github:o/r#1", history: [
       { at: "2026-10-20T00:00:00.000Z", by: "a", event: "note: old, stays local" },
       { at: NOW, by: "a", event: "note: fresh, goes upstream" },
@@ -98,9 +98,9 @@ test("mirrorableNotes takes only fresh unmirrored agent notes", () => {
     "002": { id: "002", source: null, history: [{ at: NOW, by: "a", event: "note: local card" }] },
   } } } };
   const out = mirrorableNotes(store, "2026-10-27T00:00:00.000Z");
-  assert.equal(out.length, 1);
-  assert.equal(out[0].number, 1);
-  assert.equal(mirrorText(out[0].card, out[0].ev), "[board 001 · a] fresh, goes upstream");
+  // Notes go back from every board: an imported card keeps its issue wherever it lives.
+  assert.deepEqual(out.map((o) => o.number), [7, 1]);
+  assert.equal(mirrorText(out[1].card, out[1].ev), "[board 001 · a] fresh, goes upstream");
 });
 
 test("mirrorNotes flags on 2xx and stops on failure", async () => {

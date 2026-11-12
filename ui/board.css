@@ -76,6 +76,12 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-root.is-under .bd-top { box-shadow: 0 1px 0 var(--bd-line); }
 .bd-hero { min-width: 0; }
 .bd-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
+/* The workspace whose board this is: a name, or the picker when Board is on in several. */
+.bd-headline { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--pc-ctl-h); }
+.bd-ws { position: relative; top: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 28px; color: var(--bd-muted); }
+/* A long workspace name ends in an ellipsis, never at a word that reads as the whole name. */
+.bd-headline .pc-select, .bd-banner .pc-select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-headline .pc-select { min-width: 0; max-width: 260px; }
 .bd-live { margin-top: 6px; min-height: 22px; font-size: 14px; color: var(--bd-muted); display: flex; flex-wrap: wrap; align-items: center; gap: 2px 16px; }
 .bd-live > span { display: inline-flex; align-items: center; }
 .bd-live b { color: var(--pc-text); font-weight: 600; margin-right: 4px; }
@@ -100,6 +106,11 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-banner.is-danger { background: var(--bd-danger-box); border-color: var(--bd-danger-line); }
 .bd-banner .bd-i { color: var(--pc-warn); }
 .bd-banner.is-danger .bd-i { color: var(--pc-danger); }
+.bd-banner.is-note { background: var(--bd-fill); border-color: var(--bd-line); }
+.bd-banner.is-note .bd-i { color: var(--bd-muted); }
+.bd-banner .pc-select { flex: none; max-width: 220px; }
+/* On the warm box a button needs its own edge to read as one. */
+.bd-banner .bd-btn, .bd-banner .pc-select { border-color: color-mix(in srgb, var(--pc-text) 30%, transparent); }
 .bd-banner-text { flex: 1; min-width: 0; }
 .bd-banner b { font-weight: 600; margin-right: 8px; }
 .bd-banner span { color: var(--bd-muted); }
@@ -383,6 +394,12 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-field { flex: 1; width: auto; height: 44px; }
   .bd-keysbtn { display: none; }
   .bd-btn { height: 44px; }
+  .pc-select { height: 44px; }
+  /* A banner that asks for a workspace: the words take the first row, the
+     picker and its button the second. */
+  .bd-banner.has-pick .bd-banner-text { flex: 1 0 calc(100% - 36px); }
+  .bd-banner.has-pick b { display: block; margin: 0 0 2px; }
+  .bd-banner.has-pick .pc-select { flex: 1 1 0; max-width: none; min-width: 0; }
   .bd-btn.is-icon { width: 44px; }
   .bd-input { height: 44px; }
   .bd-banner { margin: 0 16px 12px; flex-wrap: wrap; }

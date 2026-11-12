@@ -123,9 +123,11 @@ export async function fetchIssues({ repo, token, apiBase = "https://api.github.c
   return out.filter((i) => i && typeof i.number === "number" && !i.pull_request);
 }
 
-function boardOf(store) {
+// The board the issues go to. The process names it (the workspace that
+// takes the repository's issues) and makes it before the first sync.
+function boardOf(store, key) {
   if (!store.boards || typeof store.boards !== "object") store.boards = {};
-  return store.boards.main ?? (store.boards.main = { id: "main", name: "main", cards: {}, seq: 0 });
+  return store.boards[key] ?? (store.boards[key] = { id: key, name: key, workspace: key, cards: {}, seq: 0 });
 }
 
 function nextId(board) {
@@ -136,8 +138,8 @@ function nextId(board) {
 // syncStore applies one fetched issue list to the store in place and returns
 // counts. Column moves only happen on upstream open/close transitions; an
 // agent's in-progress state is never rewritten by a refresh.
-export function syncStore(store, repo, issues, now = new Date().toISOString()) {
-  const board = boardOf(store);
+export function syncStore(store, repo, issues, key, now = new Date().toISOString()) {
+  const board = boardOf(store, key);
   let created = 0, updated = 0, closed = 0, reopened = 0;
   for (const issue of issues) {
     const source = sourceOf(repo, issue.number);
@@ -186,9 +188,10 @@ export function syncStore(store, repo, issues, now = new Date().toISOString()) {
 // mirrored yet. Older notes predate the provider and stay local.
 export function mirrorableNotes(store, since, limit = MIRROR_PER_TICK) {
   const out = [];
-  const board = store.boards?.main;
-  if (!board) return out;
-  for (const card of Object.values(board.cards)) {
+  // Every board: a note on an imported card goes back to its issue wherever
+  // the card lives.
+  const cards = Object.values(store.boards ?? {}).flatMap((b) => Object.values(b.cards ?? {}));
+  for (const card of cards) {
     const m = card.source && /^github:(.+?)#(\d+)$/.exec(card.source);
     if (!m) continue;
     for (const ev of card.history ?? []) {
