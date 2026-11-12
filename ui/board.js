@@ -119,10 +119,15 @@ const agentOf = (c) => (c.assignee ? agentById(c.assignee.agent) : null);
 // person moves any card here, so the drawer says it of agents only, and only
 // on a board that names them.
 function controlLine() {
-  const names = (D && Array.isArray(D.controllers) ? D.controllers : []).map((id) => agentById(id).name);
-  if (!names.length) return "";
+  const all = (D && Array.isArray(D.controllers) ? D.controllers : []).map(agentById);
+  if (!all.length) return "";
+  // An agent the page cannot name (removed, or the host away) is counted,
+  // never shown by its id.
+  const names = all.filter((a) => a.known).map((a) => `<b>${esc(a.name)}</b>`), rest = all.length - names.length;
+  if (!names.length) return `<p class="bd-d-trust" id="bd-control">Among agents, only ${rest < 2 ? "the one" : "the " + rest} named in Board settings ${rest < 2 ? "moves" : "move"} cards.</p>`;
+  if (rest) names.push(rest < 2 ? "1 other" : rest + " others");
   const list = names.length < 2 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
-  return `<p class="bd-d-trust" id="bd-control">Among agents, only ${esc(list)} ${names.length < 2 ? "moves" : "move"} cards.</p>`;
+  return `<p class="bd-d-trust" id="bd-control">Among agents, only ${list} ${all.length < 2 ? "moves" : "move"} cards.</p>`;
 }
 function mark(a) {
   if (MARKS.has(a.cli)) return `<span class="bd-tile" title="${esc(a.cliName)}"><img src="marks/${dark() ? "on-dark" : "on-light"}/${a.cli}.svg" alt=""></span>`;

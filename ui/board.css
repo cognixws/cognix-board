@@ -302,6 +302,7 @@ a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 .bd-d-actions { display: flex; gap: 8px; margin-top: 10px; }
 .bd-d-body { white-space: pre-wrap; }
 .bd-d-trust { font-size: 12px; color: var(--bd-muted); margin-top: 8px; }
+.bd-d-trust b { font-weight: 500; color: var(--pc-text); }
 .bd-log li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 6px 0; font-size: 12px; }
 .bd-log time { color: var(--bd-muted); text-align: right; white-space: nowrap; }
 .bd-log .is-note { display: block; margin-top: 2px; font-size: 13px; }
