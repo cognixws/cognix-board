@@ -72,7 +72,12 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-seg button[aria-pressed="true"] { background: var(--bd-fill-3); color: var(--pc-text); font-weight: 600; }
 
 /* Top of the page */
-.bd-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 20px 24px 16px; flex: none; min-height: 110px; }
+/* The title row has the page's whole width; under it, the summary on the
+   left and the tools on the right. */
+.bd-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; padding: 20px 24px 16px; flex: none; min-height: 110px; }
+/* Its width comes from the page, never from the name it shows: a long name
+   must not widen the page, it ends in an ellipsis. */
+.bd-top > .bd-headline { flex: 1 0 100%; contain: inline-size; }
 .bd-root.is-under .bd-top { box-shadow: 0 1px 0 var(--bd-line); }
 .bd-hero { min-width: 0; flex: 1 1 auto; }
 .bd-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
@@ -80,15 +85,15 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
    workspace is the picker itself (a native select dressed as the title), so
    the way to another board is always where the name is. */
 .bd-headline { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--pc-ctl-h); }
-.bd-title { display: flex; align-items: center; min-width: 0; margin: 0; }
+.bd-title { display: flex; align-items: center; min-width: 0; margin: 0; flex: 0 1 auto; }
 .bd-title-sep { margin: 0 8px; color: var(--bd-muted); font-weight: 400; }
-/* A select is as wide as its longest option. The name it shows sits
-   hidden in the same grid cell, so the cell, and the select filling it,
-   is as wide as that name: the chevron then follows the name. */
-.bd-pick { position: relative; display: inline-grid; align-items: center; min-width: 0; max-width: 420px; }
-.bd-pick > .bd-pick-size, .bd-pick > .bd-title-pick { grid-area: 1 / 1; }
-.bd-pick-size { visibility: hidden; height: 0; overflow: hidden; white-space: nowrap; padding: 0 30px 0 6px; margin-left: -6px; border: 1px solid transparent; }
-.bd-title-pick { appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit; color: var(--pc-text); background: transparent; border: 1px solid transparent; border-radius: var(--pc-radius); height: var(--pc-ctl-h); padding: 0 30px 0 6px; margin-left: -6px; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease), border-color var(--bd-fast) var(--bd-ease); }
+/* A select is as wide as its longest option. The name it shows sits hidden
+   in the wrapper and gives it its width; the select is laid over it, so
+   the chevron follows the name and a name too long for the row ends in an
+   ellipsis. */
+.bd-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; margin-left: -6px; flex: 0 1 auto; }
+.bd-pick-size { visibility: hidden; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: var(--pc-ctl-h); line-height: calc(var(--pc-ctl-h) - 2px); padding: 0 30px 0 6px; border: 1px solid transparent; }
+.bd-title-pick { position: absolute; inset: 0; width: 100%; height: 100%; appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit; color: var(--pc-text); background: transparent; border: 1px solid transparent; border-radius: var(--pc-radius); padding: 0 30px 0 6px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease), border-color var(--bd-fast) var(--bd-ease); }
 .bd-title-pick:hover { background: var(--bd-fill-2); border-color: var(--bd-btn-line); }
 .bd-title-pick:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .bd-title-pick option { font-size: 14px; font-weight: 400; color: var(--pc-text); background: var(--pc-panel); }
@@ -99,7 +104,6 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-head-tools .bd-sync { margin-right: 0; white-space: nowrap; max-width: 220px; }
 .bd-head-tools .bd-sync > span { overflow: hidden; text-overflow: ellipsis; }
 .bd-head-tools .bd-sync > span:last-child { display: none; }
-.bd-pick { flex: 0 1 auto; }
 .bd-pick-chev { position: absolute; right: 8px; width: 16px; height: 16px; color: var(--bd-muted); pointer-events: none; }
 .bd-ws { position: relative; top: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 28px; color: var(--bd-muted); }
 /* A long workspace name ends in an ellipsis, never at a word that reads as the whole name. */
@@ -410,10 +414,10 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
      for a screen reader, and the workspace whose board it is stays in view. */
   .bd-title { font-size: 18px; }
   .bd-title-word, .bd-title-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .bd-title-pick { height: 44px; }
-  .bd-pick { max-width: calc(100vw - 150px); }
+  .bd-pick-size { height: 44px; line-height: 42px; }
   .bd-head-tools .bd-sync { max-width: 120px; }
   .bd-live { margin-top: 0; font-size: 15px; }
+  .bd-top > .bd-headline { flex: none; }
   .bd-tools { align-items: stretch; }
   .bd-toolrow { justify-content: space-between; }
   .bd-toolrow.is-status { min-height: 0; justify-content: flex-start; }
