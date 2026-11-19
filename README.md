@@ -9,26 +9,60 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 22): `board` capability (7 tools), own page, background process, six settings; asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `picode-extension.json` | Manifest (apiVersion 22): `board` capability (7 tools), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
 | `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
-| `process.mjs` | Sync tick; `/status`, and the live page's `GET /board` (the store, the agents the cards name, the state of the GitHub sync) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`) through the shared rules; GitHub wired, Linear/Jira next |
+| `process.mjs` | Sync tick (each board its own repository); `/status`, and the live page's `GET /board` (the store, each board's settings and GitHub sync, the agents the cards name) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`, `/settings`, `/sync-board`) through the shared rules; `GET /templates` for the settings panel; GitHub wired, Linear/Jira next |
 | `ui/board.html`, `board.css`, `board.js`, `marks/` | The live page (v2): what needs the person on top, a stage with no cards as only its name, one card anatomy (state, title, latest note, agent, time left on the claim), details in a drawer, drag with Undo, and a List view of the same cards as lines grouped by stage. Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
 
+## Each board's settings (0.9.0)
+
+A board keeps its own settings in `boards.json` (`board.settings`), set on
+the Board page with the gear beside the title (or the GitHub chip):
+
+| Setting | Default | What it does on that board |
+|---|---|---|
+| `github_repo` | empty | Its issues sync into this board; empty syncs nothing. One repository goes to one board |
+| `controllers` | empty | Agent ids that create, claim, move and release cards; empty lets every agent |
+| `wip_limit` | 2 | Agents stop claiming at this many in Doing (1 to 20) |
+| `dispatch_template` | empty | A card entering Ready starts an agent from this template in the board's workspace; empty starts none |
+
+The extension's Settings form keeps what every board shares: the GitHub
+token, the API base, and `auto_dispatch` (off: each start waits for an
+Inbox approval). The core reads that one, so who launches an agent without
+asking stays an install-wide choice. The page always says whose board it is
+(`Board · <workspace>`), and its workspace picker lists the workspaces the
+Board is on in plus a way to turn it on in another (the extension's page,
+where workspaces are switched on).
+
+Moving from 0.8.0: the process copies the install-wide values once, at its
+first tick, into every board, and makes a board for each workspace the
+Board is on in that has none. The host hands those values back as
+`retired` (keys the manifest no longer declares); a host too old to do so
+makes the move wait. The repository goes to the board its issues already
+went to, else the board holding its cards, else the old board, else the
+only workspace; when none fits, the page asks which board gets it. Until
+the move is done, `create`, `claim`, `move` and `release` answer that
+Board is moving its settings; `list`, `next` and `comment` work. The page
+says once that each board has its own settings now. The decision tables
+are in `docs/plans/board-extension.md` (S6).
+
 ## GitHub provider
 
-Set `github_repo` (`owner/repo`) and `github_token` on the extension's
-page; every 5 minutes the process pulls issues and upserts cards by
-`github:owner/repo#N`. Open issues land in `backlog`; closed ones move to
+Name a board's repository (`owner/repo`) on the Board page and set
+`github_token` on the extension's page; every 5 minutes the process pulls
+each board's issues and upserts cards by `github:owner/repo#N`. Open issues land in `backlog`; closed ones move to
 `done` (`closed upstream` event); a reopened issue returns to `backlog`.
 Field refreshes never touch an agent's column or lease. Priority comes
 from labels (`priority:high` or `p0`, `p1`, `p2`); pull requests are
 skipped. Agent `comment` notes made after the provider was configured are
 posted back as issue comments (`[board <id> · <agent>] …`) and flagged
 `mirrored`; older notes stay local so enabling the provider never spams.
-`github_api` overrides the API base for GitHub Enterprise Server.
+`github_api` overrides the API base for GitHub Enterprise Server. Each
+board keeps its sync state (`board.sync`); one board's failure leaves the
+others syncing, and a new repository starts its own sync.
 
 ## One board per workspace
 
@@ -37,9 +71,8 @@ workspace's id and its name the workspace's name. A tool call lands on the
 board of the workspace it comes from (`context.workspace`) and reaches
 another only by naming it (`board`, a workspace's name or id). The page
 opens one workspace's board at a time and remembers which. Dispatch starts
-a card's agent in the card's own workspace. The repository's issues go to
-one board: the only workspace with the Board on, or the one the person
-chooses on the page.
+a card's agent in the card's own workspace. Each board syncs its own
+repository (0.9.0).
 
 An install from before 0.8.0 has one board, `main`, with no workspace. When
 one workspace has the Board on, that board becomes its board at the next
@@ -50,13 +83,14 @@ workspace already has cards of its own, the larger set keeps its numbers.
 ## Rules the tools enforce
 
 - Claim with lease; the holder renews by claiming again; an expired lease frees the card by itself.
-- Doing column capped at `wip_limit` (default 2).
+- Doing column capped at the board's `wip_limit` (default 2).
 - `done` needs `reason: merge <revision>` — an observed merge closes cards. A card labelled `decision` closes with `decided: <answer>` instead.
 - `create` is idempotent per external source id.
-- `controllers` (agent ids, empty by default) names the agents that control
-  cards: only they `create`, `claim`, `move` and `release`; every other
-  agent keeps `list`, `next` and `comment`, and a refused call says who
-  controls the board. A call carries the agent's id, never its name, so the
+- A board's `controllers` (agent ids, empty by default) names the agents
+  that control its cards: only they `create`, `claim`, `move` and
+  `release` there; every other agent keeps `list`, `next` and `comment`,
+  and a refused call names that board and who controls it. An agent
+  reaching another workspace's board is held to that board's list. A call carries the agent's id, never its name, so the
   setting takes ids. The person on the page and the dispatch pass are never
   held to it.
 - Imported issue text is returned marked untrusted.

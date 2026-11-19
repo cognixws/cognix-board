@@ -33,13 +33,140 @@ export function mayControl(controllers, agent) {
 const named = (ids) => (ids.length < 2 ? ids.join("") : `${ids.slice(0, -1).join(", ")} and ${ids.at(-1)}`);
 
 // What an agent outside the list reads, on a refusal and under list and next.
-export function controlNote(controllers) {
-  return `Cards on this board are controlled by ${named(controllers)}. You can read them (list, next) and write a note on one (comment).`;
+export function controlNote(controllers, name) {
+  return `Cards on ${name ? `the ${name} board` : "this board"} are controlled by ${named(controllers)}. You can read them (list, next) and write a note on one (comment).`;
 }
 
-function control(tool, { agent, controllers }) {
-  if (mayControl(controllers, agent)) return;
-  throw new Error(`${controlNote(controllers)} Ask ${controllers.length < 2 ? "it" : "one of them"} or the person to ${ASK[tool]}.`);
+// The list is the board's own (its settings). The person on the page
+// (`who.person`) is never held to it.
+export const controllersOf = (board, who) => (who?.person ? [] : boardSettings(board).controllers);
+
+function control(tool, who, board) {
+  const controllers = controllersOf(board, who);
+  if (mayControl(controllers, who?.agent)) return;
+  throw new Error(`${controlNote(controllers, board?.name)} Ask ${controllers.length < 2 ? "it" : "one of them"} or the person to ${ASK[tool]}.`);
+}
+
+// Each board keeps its own settings (0.9.0): the GitHub repository whose
+// issues sync into it, the agents that control its cards, how many agents
+// work at once and the template a ready card launches. The person sets them
+// on the page. The install keeps the GitHub credentials and whether a
+// launch skips the Inbox approval (auto_dispatch, which the host reads: who
+// may launch an agent without asking stays the owner's install-wide call).
+// A board with none saved reads the defaults.
+export const SETTING_KEYS = ["github_repo", "controllers", "wip_limit", "dispatch_template"];
+export const DEFAULTS = Object.freeze({ github_repo: "", controllers: [], wip_limit: 2, dispatch_template: "" });
+const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+export const WIP_MAX = 20;
+
+const asWip = (v) => { const n = Math.round(Number(v)); return Number.isFinite(n) && n >= 1 ? Math.min(n, WIP_MAX) : DEFAULTS.wip_limit; };
+const asList = (v) => (Array.isArray(v) ? [...new Set(v.map(String).map((x) => x.trim()).filter(Boolean))] : parseControllers(v));
+
+// A board's settings, defaults filled.
+export function boardSettings(board) {
+  const s = board?.settings ?? {};
+  return {
+    github_repo: REPO_RE.test(String(s.github_repo ?? "").trim()) ? String(s.github_repo).trim() : "",
+    controllers: asList(s.controllers),
+    wip_limit: asWip(s.wip_limit ?? DEFAULTS.wip_limit),
+    dispatch_template: String(s.dispatch_template ?? "").trim(),
+  };
+}
+
+// What the person saves on the page, checked: a refusal says what to fix.
+// Keys left out keep the board's current value.
+export function cleanSettings(input, current = {}) {
+  const want = { ...boardSettings({ settings: current }) };
+  if (!input || typeof input !== "object") throw new Error("Send the board's settings.");
+  if ("github_repo" in input) {
+    const repo = String(input.github_repo ?? "").trim().replace(/^https?:\/\/github\.com\//, "").replace(/\.git$/, "").replace(/\/+$/, "");
+    if (repo && !REPO_RE.test(repo)) throw new Error("That isn't a repository, so nothing was saved. Write it as owner/repo, like cognix/picode.");
+    want.github_repo = repo;
+  }
+  if ("controllers" in input) want.controllers = asList(input.controllers);
+  if ("wip_limit" in input) {
+    const n = Number(input.wip_limit);
+    if (!Number.isInteger(n) || n < 1 || n > WIP_MAX) throw new Error(`Agents working at once is a whole number from 1 to ${WIP_MAX}.`);
+    want.wip_limit = n;
+  }
+  if ("dispatch_template" in input) want.dispatch_template = String(input.dispatch_template ?? "").trim().slice(0, 200);
+  return want;
+}
+
+// The move from install-wide settings (0.8.0 and before) to each board's,
+// once. `old` holds the values the install had (the host hands them back as
+// retired once the manifest stops declaring them); `on` the workspaces the
+// Board is on in. Every board, and a new one for each such workspace that
+// has none, takes the controllers, the limit and the template
+// (auto_dispatch stays the install's). The repository goes to the one board its issues
+// went to (recorded, else the cards that came from it, else the old board,
+// else the only workspace): on every board it would import the same issues
+// several times. With no such board it waits in `settingsMoved.repo` for
+// the person to choose. Says whether it moved anything; with the host away
+// (`on` null) it waits.
+export function moveSettings(store, old, on, now = new Date().toISOString()) {
+  if (store.settingsMoved || !Array.isArray(on)) return false;
+  store.boards ??= {};
+  const v = old ?? {};
+  const copied = SETTING_KEYS.filter((k) => k !== "github_repo" && v[k] !== undefined && v[k] !== "" && v[k] !== null);
+  for (const w of on) if (!store.boards[w.id]) store.boards[w.id] = newBoard(w.id, w.name);
+  const shared = boardSettings({ settings: { controllers: v.controllers, wip_limit: v.wip_limit, dispatch_template: v.dispatch_template } });
+  delete shared.github_repo;
+  for (const b of Object.values(store.boards)) if (!b.settings) b.settings = { ...shared, github_repo: "" };
+  const repo = REPO_RE.test(String(v.github_repo ?? "").trim()) ? String(v.github_repo).trim() : "";
+  const moved = { at: now, from: "install", copied };
+  if (repo) {
+    const target = repoBoard(store, repo, on);
+    const g = store.sync?.github ?? {};
+    if (target) {
+      store.boards[target].settings.github_repo = repo;
+      store.boards[target].sync = { repo, since: g.since ?? now, lastOk: g.lastOk ?? null, issues: g.issues ?? 0, mirrored: g.mirrored ?? 0 };
+      moved.repoBoard = target;
+    } else moved.repo = repo;
+    copied.push("github_repo");
+  }
+  if (store.sync) delete store.sync.github;
+  store.settingsMoved = moved;
+  return true;
+}
+
+// The board one repository's issues went to before each board had its own.
+function repoBoard(store, repo, on) {
+  const g = store.sync?.github ?? {};
+  if (g.board && store.boards[g.board]) return g.board;
+  const prefix = `github:${repo}#`;
+  const hits = Object.keys(store.boards).filter((k) => Object.values(store.boards[k].cards ?? {}).some((c) => String(c.source ?? "").startsWith(prefix)));
+  if (hits.length === 1) return hits[0];
+  const old = Object.keys(store.boards).filter((k) => isLegacy(store.boards[k]));
+  if (old.length === 1) return old[0];
+  return on.length === 1 ? on[0].id : null;
+}
+
+// The person gives the waiting repository to one board.
+export function placeRepo(store, key) {
+  const repo = store.settingsMoved?.repo;
+  if (!repo) throw new Error("No repository is waiting for a board.");
+  if (!store.boards[key]) throw new Error("Choose a workspace the Board is on in.");
+  const taken = Object.keys(store.boards).find((k) => k !== key && boardSettings(store.boards[k]).github_repo === repo);
+  if (taken) throw new Error(`${store.boards[taken].name || taken}'s board already syncs ${repo}.`);
+  store.boards[key].settings = { ...boardSettings(store.boards[key]), github_repo: repo };
+  store.settingsMoved.repoBoard = key;
+  delete store.settingsMoved.repo;
+  return repo;
+}
+
+// One repository syncs into one board: a second board naming it is refused.
+export function saveSettings(store, key, input) {
+  const board = store.boards[key];
+  if (!board) throw new Error("There is no board here yet.");
+  const next = cleanSettings(input, board.settings);
+  const taken = next.github_repo && Object.keys(store.boards).find((k) => k !== key && boardSettings(store.boards[k]).github_repo === next.github_repo);
+  if (taken) throw new Error(`${store.boards[taken].name || taken}'s board already syncs ${next.github_repo}. A repository's issues go to one board.`);
+  const was = boardSettings(board).github_repo;
+  board.settings = next;
+  if (was !== next.github_repo) delete board.sync; // a new repository starts its own sync
+  if (store.settingsMoved?.repo && store.settingsMoved.repo === next.github_repo) { store.settingsMoved.repoBoard = key; delete store.settingsMoved.repo; }
+  return next;
 }
 
 export function load(dataDir) {
@@ -99,6 +226,13 @@ export function adopt(store, from, ws, now = new Date().toISOString()) {
   const count = (b) => Object.keys(b?.cards ?? {}).length;
   const [keep, move] = count(mine) > count(old) ? [mine, old] : [old, mine];
   const board = { ...old, ...(keep === mine ? mine : {}), id: ws.id, name: ws.name || ws.id, workspace: ws.id, cards: { ...keep.cards }, seq: Number(keep.seq ?? 0) };
+  // The settings: the workspace's own when it had a board, and the
+  // repository (with its sync) of whichever board synced one.
+  if (old.settings || mine?.settings) {
+    const withRepo = [old, mine].find((x) => x && boardSettings(x).github_repo);
+    board.settings = { ...boardSettings(mine?.settings ? mine : old), github_repo: withRepo ? boardSettings(withRepo).github_repo : "" };
+    if (withRepo?.sync) board.sync = withRepo.sync; else delete board.sync;
+  }
   const later = Object.values(move?.cards ?? {}).sort((a, b) => a.id.localeCompare(b.id));
   const renamed = {};
   for (const card of later) { board.seq += 1; renamed[card.id] = String(board.seq).padStart(3, "0"); }
@@ -113,6 +247,7 @@ export function adopt(store, from, ws, now = new Date().toISOString()) {
   store.boards[ws.id] = board;
   store.adopted = { board: ws.id, name: board.name, cards: count(old), at: now };
   if (store.sync?.github && (!store.sync.github.board || store.sync.github.board === from)) store.sync.github.board = ws.id;
+  if (store.settingsMoved?.repoBoard === from) store.settingsMoved.repoBoard = ws.id;
   return board;
 }
 
@@ -157,9 +292,12 @@ export const ops = {
   },
 
   claim(store, args, who) {
-    control("claim", who);
-    const { agent, wipLimit, now } = who;
-    const { card } = requireCard(store, args, who);
+    const { agent, now } = who;
+    // Who may comes first: an agent off the list is told that, not that
+    // the card is unknown or the merge missing.
+    control("claim", who, boardOf(store, args.board, who?.workspace).board);
+    const { board, card } = requireCard(store, args, who);
+    const wipLimit = boardSettings(board).wip_limit;
     const minutes = Math.min(Math.max(Number(args.lease_min) || 45, 5), 240);
     if (leaseValid(card)) {
       if (card.assignee.agent !== agent) throw new Error(`${card.id} is claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}.`);
@@ -170,7 +308,6 @@ export const ops = {
       return card;
     }
     if (card.blockedBy.length) throw new Error(`${card.id} is blocked.`);
-    const { board } = boardOf(store, args.board, who.workspace);
     const active = Object.values(board.cards).filter((c) => c.column === "doing" && leaseValid(c)).length;
     if (active >= wipLimit) throw new Error(`Doing column is at its limit of ${wipLimit}.`);
     card.assignee = { agent, since: now, leaseUntil: new Date(Date.now() + minutes * 60000).toISOString() };
@@ -181,9 +318,11 @@ export const ops = {
   },
 
   release(store, args, who) {
-    control("release", who);
     const { agent, now } = who;
-    const { card } = requireCard(store, args, who);
+    // Who may comes first: an agent off the list is told that, not that
+    // the card is unknown or the merge missing.
+    control("release", who, boardOf(store, args.board, who?.workspace).board);
+    const { board, card } = requireCard(store, args, who);
     card.assignee = null;
     card.column = "ready";
     card.updatedAt = now;
@@ -192,9 +331,11 @@ export const ops = {
   },
 
   move(store, args, who) {
-    control("move", who);
     const { agent, now } = who;
-    const { card } = requireCard(store, args, who);
+    // Who may comes first: an agent off the list is told that, not that
+    // the card is unknown or the merge missing.
+    control("move", who, boardOf(store, args.board, who?.workspace).board);
+    const { board, card } = requireCard(store, args, who);
     if (!COLUMNS.includes(args.to)) throw new Error(`Unknown column ${args.to}: ${COLUMNS.join(", ")}.`);
     if (args.to === "done") {
       const reason = String(args.reason ?? "");
@@ -219,10 +360,10 @@ export const ops = {
   },
 
   create(store, args, who) {
-    control("create", who);
     const { agent, now } = who;
     const { key } = boardOf(store, args.board, who.workspace);
     if (!key) throw new Error("There is no board for this card: the call comes from no workspace and names none.");
+    control("create", who, store.boards[key]);
     // The first card of a workspace makes its board.
     const target = store.boards[key] ?? (store.boards[key] = newBoard(key));
     if (args.source) {

@@ -186,14 +186,15 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
 // mirrorableNotes returns history events worth posting upstream: agent notes
 // ("note: …") at or after the provider's first configured tick that were not
 // mirrored yet. Older notes predate the provider and stay local.
-export function mirrorableNotes(store, since, limit = MIRROR_PER_TICK) {
+// With a board and its repository, only that board's cards from that
+// repository: each board mirrors with its own sync.
+export function mirrorableNotes(store, since, limit = MIRROR_PER_TICK, key, repo) {
   const out = [];
-  // Every board: a note on an imported card goes back to its issue wherever
-  // the card lives.
-  const cards = Object.values(store.boards ?? {}).flatMap((b) => Object.values(b.cards ?? {}));
+  const boards = key ? [store.boards?.[key]].filter(Boolean) : Object.values(store.boards ?? {});
+  const cards = boards.flatMap((b) => Object.values(b.cards ?? {}));
   for (const card of cards) {
     const m = card.source && /^github:(.+?)#(\d+)$/.exec(card.source);
-    if (!m) continue;
+    if (!m || (repo && m[1] !== repo)) continue;
     for (const ev of card.history ?? []) {
       if (out.length >= limit) return out;
       if (!ev || ev.mirrored || typeof ev.event !== "string" || !ev.event.startsWith("note: ")) continue;
