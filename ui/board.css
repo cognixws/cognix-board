@@ -82,8 +82,13 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-headline { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--pc-ctl-h); }
 .bd-title { display: flex; align-items: center; min-width: 0; margin: 0; }
 .bd-title-sep { margin: 0 8px; color: var(--bd-muted); font-weight: 400; }
-.bd-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; }
-.bd-title-pick { appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit; color: var(--pc-text); background: transparent; border: 1px solid transparent; border-radius: var(--pc-radius); height: var(--pc-ctl-h); padding: 0 30px 0 6px; margin-left: -6px; max-width: 420px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease), border-color var(--bd-fast) var(--bd-ease); }
+/* A select is as wide as its longest option. The name it shows sits
+   hidden in the same grid cell, so the cell, and the select filling it,
+   is as wide as that name: the chevron then follows the name. */
+.bd-pick { position: relative; display: inline-grid; align-items: center; min-width: 0; max-width: 420px; }
+.bd-pick > .bd-pick-size, .bd-pick > .bd-title-pick { grid-area: 1 / 1; }
+.bd-pick-size { visibility: hidden; height: 0; overflow: hidden; white-space: nowrap; padding: 0 30px 0 6px; margin-left: -6px; border: 1px solid transparent; }
+.bd-title-pick { appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit; color: var(--pc-text); background: transparent; border: 1px solid transparent; border-radius: var(--pc-radius); height: var(--pc-ctl-h); padding: 0 30px 0 6px; margin-left: -6px; width: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease), border-color var(--bd-fast) var(--bd-ease); }
 .bd-title-pick:hover { background: var(--bd-fill-2); border-color: var(--bd-btn-line); }
 .bd-title-pick:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
 .bd-title-pick option { font-size: 14px; font-weight: 400; color: var(--pc-text); background: var(--pc-panel); }
@@ -405,7 +410,8 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
      for a screen reader, and the workspace whose board it is stays in view. */
   .bd-title { font-size: 18px; }
   .bd-title-word, .bd-title-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-  .bd-title-pick { height: 44px; max-width: calc(100vw - 150px); }
+  .bd-title-pick { height: 44px; }
+  .bd-pick { max-width: calc(100vw - 150px); }
   .bd-head-tools .bd-sync { max-width: 120px; }
   .bd-live { margin-top: 0; font-size: 15px; }
   .bd-tools { align-items: stretch; }

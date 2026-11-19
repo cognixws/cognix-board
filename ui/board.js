@@ -485,7 +485,7 @@ function settingsHTML() {
   const name = boardName() || "this workspace";
   const tpls = S.templates;
   const tplField = Array.isArray(tpls)
-    ? `<select class="pc-select bd-s-wide" id="bd-s-tpl" aria-describedby="bd-s-tpl-h"><option value="" ${f.dispatch_template ? "" : "selected"}>None: ready cards wait</option>${tpls.map((t) => `<option value="${esc(t.id)}" ${t.id === f.dispatch_template ? "selected" : ""}>${esc(t.name)}</option>`).join("")}${f.dispatch_template && !tpls.some((t) => t.id === f.dispatch_template) ? `<option value="${esc(f.dispatch_template)}" selected>${esc(f.dispatch_template)} (not found)</option>` : ""}</select>`
+    ? `<select class="pc-select bd-s-wide" id="bd-s-tpl" aria-describedby="bd-s-tpl-h"><option value="" ${f.dispatch_template ? "" : "selected"}>None (ready cards wait)</option>${tpls.map((t) => `<option value="${esc(t.id)}" ${t.id === f.dispatch_template ? "selected" : ""}>${esc(t.name)}</option>`).join("")}${f.dispatch_template && !tpls.some((t) => t.id === f.dispatch_template) ? `<option value="${esc(f.dispatch_template)}" selected>${esc(f.dispatch_template)} (not found)</option>` : ""}</select>`
     : `<input class="bd-input" id="bd-s-tplid" data-set="dispatch_template" value="${esc(f.dispatch_template)}" placeholder="${tpls === null ? "Template id" : "Loading templates"}" aria-describedby="bd-s-tpl-h">`;
   let sync = "";
   if (g.state === "ok") sync = `<p class="bd-s-state">${GH}<span>${esc(syncWord(g))}, ${g.issues} ${g.issues === 1 ? "issue" : "issues"}</span><button class="bd-link" type="button" data-act="syncnow">Sync now</button></p>`;
@@ -502,7 +502,7 @@ function settingsHTML() {
 <p class="bd-s-help" id="bd-s-wip-h">Agents take no new card once this many are in Doing. You can still move cards there yourself.</p></section>
 <section class="bd-d-sec"><h3 class="bd-d-label">Ready cards</h3>
 <label class="bd-f"><span>Template agent</span>${tplField}</label>
-<p class="bd-s-help" id="bd-s-tpl-h">A card that moves to Ready starts an agent from this template, in this workspace. Each start waits for your OK in the Inbox unless Dispatch without asking is on in Extensions.</p>
+<p class="bd-s-help" id="bd-s-tpl-h">A card that moves to Ready starts an agent from this template, in this workspace. Each start waits for your OK in the Inbox, unless Extensions lets agents start without asking.</p>
 </section>
 ${places ? `<p class="bd-s-foot">The GitHub token, and whether a start asks first, are shared by every board. <button class="bd-link" type="button" data-act="settings">Open Extensions</button></p>` : ""}
 </form><div class="bd-d-compose bd-s-actions"><span class="bd-err bd-s-err" role="alert">${S.formErr && !errAt("repo") && !errAt("wip") ? icon("alert") + esc(S.formErr) : ""}</span><button class="bd-btn" type="button" data-act="set-close">Cancel</button><button class="bd-btn is-primary" type="button" data-act="set-save" ${S.saving ? 'aria-disabled="true"' : ""}>${S.saving ? "Saving…" : "Save"}</button></div></aside>`;
@@ -596,7 +596,7 @@ function render() {
   // Whose board this is, at the title's weight, and always the way to another
   // one: the workspaces the Board is on in, and (with the door) where to turn
   // it on in another.
-  const pick = list.length ? `<span class="bd-title-sep" aria-hidden="true">·</span><span class="bd-pick"><select class="bd-title-pick" id="bd-board-pick" aria-label="Workspace whose board this is">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}${places ? `<option value="__add">Turn Board on in another workspace…</option>` : ""}</select>${icon("chev", "bd-pick-chev")}</span>` : "";
+  const pick = list.length ? `<span class="bd-title-sep" aria-hidden="true">·</span><span class="bd-pick"><span class="bd-pick-size" aria-hidden="true">${esc((list.find((b) => b.id === S.boardId) || list[0]).name)}</span><select class="bd-title-pick" id="bd-board-pick" aria-label="Workspace whose board this is">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}${places ? `<option value="__add">Turn Board on in another workspace…</option>` : ""}</select>${icon("chev", "bd-pick-chev")}</span>` : "";
   const gear = D && S.boardId && !failed ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="board-settings" aria-label="Board settings" title="Board settings" aria-expanded="${S.setOpen}">${icon("gear")}</button>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
@@ -605,7 +605,6 @@ function render() {
   root.innerHTML = `<header class="bd-top"><div class="bd-hero"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
-  fitPick();
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
   measure();
   const tab = narrow ? root.querySelector('.bd-tab[aria-pressed="true"]') : null;
@@ -627,19 +626,6 @@ function render() {
   if (S.move) S.move.focus = false;
 }
 
-// A select is as wide as its longest option; the title's picker is sized to
-// the name it shows, so its chevron sits right after the name.
-let measureCtx = null;
-function fitPick() {
-  const el = root.querySelector("#bd-board-pick");
-  if (!el) return;
-  const cs = getComputedStyle(el);
-  measureCtx = measureCtx || document.createElement("canvas").getContext("2d");
-  measureCtx.font = `${cs.fontWeight} ${cs.fontSize} ${cs.fontFamily}`;
-  const text = el.options[el.selectedIndex] ? el.options[el.selectedIndex].text : "";
-  const w = measureCtx.measureText(text).width + parseFloat(cs.paddingLeft) + parseFloat(cs.paddingRight) + 4;
-  el.style.width = Math.ceil(w) + "px";
-}
 let toastTimer = 0;
 function toast(text, undo) {
   S.toast = { text, undo: undo || null };
