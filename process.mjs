@@ -1,8 +1,8 @@
 // board background process: GitHub Issues provider, the status
-// endpoint and the live page's read/write endpoints. Each tick reads its
-// settings through PiCode's Host API (GET /api/ext/v1/settings with the
-// extension token), syncs the configured repo, and mirrors fresh notes back
-// as issue comments. With no repo/token configured the process keeps the
+// endpoint and the live page's read/write endpoints. Each tick reads the
+// install's GitHub credentials through PiCode's Host API (GET
+// /api/ext/v1/settings with the extension token), syncs each board's own
+// repository, and mirrors fresh notes back as issue comments. With no repo/token configured the process keeps the
 // store healthy and answers /status and /board.
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
@@ -13,7 +13,7 @@ import {
   parseRepo, parseApiBase, fetchIssues, syncStore, mirrorableNotes,
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
-import { load, save, ops, summary, parseControllers, isLegacy, newBoard, adopt, COLUMNS } from "./rules.mjs";
+import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS } from "./rules.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
@@ -24,13 +24,12 @@ const SYNC_EVERY_MS = 5 * 60 * 1000;
 // this port; reads stay open like /status (loopback only anyway).
 const proxySecret = process.env.PICODE_EXT_PROXY_SECRET ?? "";
 
+// lastError is the process's own trouble (the settings unreadable); each
+// board's GitHub sync keeps its own state in the store (board.sync).
 const status = { providers: [], lastOk: null, lastError: null, lastErrorCode: null, lastTick: null };
-let cachedWipLimit = 2; // refreshed each tick from the settings; the page reads the cache
-// The agents that control cards with the tools (setting `controllers`), for
-// the page to name. The tools read the setting themselves on every call;
-// nothing this process writes is held to it: the person's moves on the page
-// and the dispatch pass go on whatever the list says.
-let cachedControllers = [];
+// Whether the install has a GitHub token, for the page to say so; the token
+// itself never leaves the process.
+let hasToken = false;
 
 // The daemon hands PICODE_URL and, on HTTPS, PICODE_CA_FILE — the anchor
 // that validates its certificate — so the Host API call verifies properly.
@@ -96,10 +95,12 @@ function hostCall(path, { method = "GET", body } = {}) {
   });
 }
 
+// The install's settings: only the GitHub credentials since 0.9.0, plus the
+// values of the settings the manifest no longer declares (`retired`), which
+// the move to each board's settings reads once.
 async function hostSettings() {
   const settings = await hostCall("/api/ext/v1/settings");
-  cachedWipLimit = Number(settings.values?.wip_limit) || 2;
-  cachedControllers = parseControllers(settings.values?.controllers);
+  hasToken = !!String(settings.secrets?.github_token ?? "").trim();
   return settings;
 }
 
@@ -144,15 +145,11 @@ export function tidyBoards(store, on, now = new Date().toISOString()) {
   return changed;
 }
 
-// The board the repository's issues go to: the one recorded, else the old
-// board while it waits for its workspace, else the only workspace with the
-// Board on. null when several workspaces have it on and none was chosen.
-export function syncBoard(store, on) {
-  const g = store.sync?.github ?? {};
-  if (g.board && (store.boards?.[g.board] || on?.some((w) => w.id === g.board))) return g.board;
-  const old = Object.keys(store.boards ?? {}).find((k) => isLegacy(store.boards[k]));
-  if (old) return old;
-  return on?.length === 1 ? on[0].id : null;
+// The agent templates a ready card can launch (board:read), for the
+// settings' picker; null when the host did not answer.
+async function hostTemplates() {
+  if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return null;
+  try { return (await hostCall("/api/ext/v1/agents/templates")).templates ?? []; } catch { return null; }
 }
 
 const anyHeld = (store) => Object.values(store.boards ?? {}).some((b) => Object.values(b.cards ?? {}).some((c) => c.assignee));
@@ -172,11 +169,11 @@ async function hostAgents(store) {
 
 // Only the agents the page names leave the process: a card's holder, whoever
 // wrote in its history, and the agents that control cards.
-export function agentsOnCards(store, all, controllers = []) {
+export function agentsOnCards(store, all) {
   if (!all) return null;
   const out = {};
-  for (const id of controllers) if (all[id]) out[id] = all[id];
   for (const board of Object.values(store.boards ?? {})) {
+    for (const id of boardSettings(board).controllers) if (all[id]) out[id] = all[id];
     for (const card of Object.values(board.cards ?? {})) {
       const ids = [card.assignee?.agent, ...(card.history ?? []).map((h) => h.by)];
       for (const id of ids) if (id && all[id]) out[id] = all[id];
@@ -185,25 +182,17 @@ export function agentsOnCards(store, all, controllers = []) {
   return out;
 }
 
-// What the page says about GitHub: off (not configured), ok, or stopped
-// with the reason in words the page can turn into one sentence.
-export function githubView(store, st = status) {
-  const g = store.sync?.github ?? {};
-  let repo = g.repo ?? null;
-  if (!repo) {
-    for (const board of Object.values(store.boards ?? {})) {
-      const hit = Object.values(board.cards ?? {}).find((c) => typeof c.source === "string" && c.source.startsWith("github:"));
-      if (hit) { repo = hit.source.slice(7).split("#")[0]; break; }
-    }
-  }
-  const err = st.lastError ?? "";
-  // The board the issues go to, for the page to say it on that board only.
-  const board = g.board && store.boards?.[g.board] ? g.board : null;
-  if (err.startsWith("settings:")) return { state: "stopped", why: "settings", repo, board, lastOk: g.lastOk ?? null };
-  if (err.startsWith("workspace:")) return { state: "stopped", why: "workspace", repo: err.slice(10).trim() || repo, lastOk: g.lastOk ?? null };
-  if (err.startsWith("github:")) return { state: "stopped", why: st.lastErrorCode === "auth" ? "token" : "github", repo, board, lastOk: g.lastOk ?? null };
-  if (!st.providers.length) return { state: "off" };
-  return { state: "ok", repo, board, lastOk: g.lastOk ?? st.lastOk, issues: g.issues ?? 0 };
+// What the page says about one board's GitHub sync: off (no repository),
+// ok, or stopped with the reason in words the page turns into one sentence.
+export function githubView(board, st = status, token = hasToken) {
+  const repo = boardSettings(board).github_repo;
+  if (!repo) return { state: "off" };
+  const g = board.sync ?? {};
+  const lastOk = g.lastOk ?? null;
+  if ((st.lastError ?? "").startsWith("settings:")) return { state: "stopped", why: "settings", repo, lastOk };
+  if (!token) return { state: "stopped", why: "notoken", repo, lastOk };
+  if (g.error) return { state: "stopped", why: g.errorCode === "auth" ? "token" : "github", repo, lastOk };
+  return { state: "ok", repo, lastOk, issues: g.issues ?? 0 };
 }
 
 let rateBackoffUntil = 0;
@@ -212,62 +201,66 @@ async function syncTick() {
   const on = await hostWorkspaces();
   const first = load(dataDir);
   tidyBoards(first, on);
-  save(dataDir, first); // keep the store healthy even with no provider
   status.lastTick = new Date().toISOString();
   let settings = { values: {}, secrets: {} };
   try {
     settings = await hostSettings();
   } catch (e) {
+    save(dataDir, first); // keep the store healthy even with the host away
     status.lastError = `settings: ${e.message}`;
     return status;
   }
-  const repo = parseRepo(settings.values?.github_repo);
+  status.lastError = null;
+  // Once: the install-wide values of 0.8.0 and before go to each board.
+  const old = settingsToMove(settings);
+  if (old) moveSettings(first, old, on);
+  save(dataDir, first);
   const token = String(settings.secrets?.github_token ?? "").trim();
   const apiBase = parseApiBase(settings.values?.github_api);
-  if (!repo || !token) {
-    status.providers = [];
-    status.lastError = null;
-    return status;
+  const keys = Object.keys(first.boards ?? {}).filter((k) => boardSettings(first.boards[k]).github_repo);
+  status.providers = [];
+  if (!token || !keys.length || Date.now() < rateBackoffUntil) return status;
+  // Each board syncs its own repository; one board's failure leaves the
+  // others syncing.
+  for (const key of keys) {
+    const repo = boardSettings(load(dataDir).boards[key]).github_repo;
+    if (!repo) continue;
+    let issues, err = null;
+    try { issues = await fetchIssues({ repo, token, apiBase }); } catch (e) { err = e; }
+    // The fetch took time: write on the store as it is now.
+    const store = load(dataDir);
+    const board = store.boards[key];
+    if (!board || boardSettings(board).github_repo !== repo) continue;
+    const g = board.sync?.repo === repo ? board.sync : { repo, since: status.lastTick, mirrored: 0 };
+    if (err) {
+      g.error = err.message;
+      g.errorCode = err.code ?? null;
+      if (err.code === "rate") rateBackoffUntil = Date.now() + backoffMs(err);
+    } else {
+      const counts = syncStore(store, repo, issues, key);
+      try {
+        const { mirrored } = await mirrorNotes(store, mirrorableNotes(store, g.since, undefined, key, repo), undefined, apiBase, token);
+        g.mirrored = (g.mirrored ?? 0) + mirrored;
+      } catch { /* the notes go on the next tick */ }
+      Object.assign(g, { lastOk: status.lastTick, issues: issues.length, error: null, errorCode: null });
+      status.lastOk = status.lastTick;
+      status.providers.push({ id: providerId(repo), board: key, ...counts, openUpstream: issues.filter((i) => i.state !== "closed").length });
+    }
+    board.sync = g;
+    save(dataDir, store);
+    if (err?.code === "rate") break;
   }
-  if (Date.now() < rateBackoffUntil) return status;
-  const store = load(dataDir);
-  store.sync ??= {};
-  const prev = store.sync.github ?? {};
-  if (!prev.since) prev.since = status.lastTick;
-  const key = syncBoard(store, on);
-  if (!key) {
-    // Several workspaces have the Board on and none was chosen for the
-    // issues: the page asks.
-    status.providers = [];
-    status.lastError = `workspace: ${repo}`;
-    status.lastErrorCode = null;
-    return status;
-  }
-  if (!store.boards[key]) store.boards[key] = newBoard(key, on?.find((w) => w.id === key)?.name);
-  if (!isLegacy(store.boards[key])) prev.board = key;
-  try {
-    const issues = await fetchIssues({ repo, token, apiBase });
-    const counts = syncStore(store, repo, issues, key);
-    const pending = mirrorableNotes(store, prev.since);
-    const { mirrored } = await mirrorNotes(store, pending, undefined, apiBase, token);
-    prev.lastOk = status.lastTick;
-    prev.repo = repo;
-    prev.issues = issues.length;
-    prev.mirrored = (prev.mirrored ?? 0) + mirrored;
-    prev.error = null;
-    status.lastError = null;
-    status.lastErrorCode = null;
-    status.lastOk = status.lastTick;
-    status.providers = [{ id: providerId(repo), ...counts, openUpstream: issues.filter((i) => i.state !== "closed").length }];
-  } catch (e) {
-    prev.error = e.message;
-    status.lastError = `github: ${e.message}`;
-    status.lastErrorCode = e.code ?? null;
-    if (e.code === "rate") rateBackoffUntil = Date.now() + backoffMs(e);
-  }
-  store.sync.github = prev;
-  save(dataDir, store);
   return status;
+}
+
+// The install-wide values of 0.8.0 and before, from the host's answer: the
+// ones the manifest no longer declares come back as `retired`. A host that
+// predates `retired` cannot hand them back, so the move waits (null) for
+// one that can rather than losing them.
+export function settingsToMove(settings) {
+  if (!settings?.retired || typeof settings.retired !== "object") return null;
+  const keys = ["github_repo", "controllers", "wip_limit", "dispatch_template"];
+  return Object.fromEntries(keys.filter((k) => settings.retired[k] !== undefined).map((k) => [k, settings.retired[k]]));
 }
 
 function json(res, code, body) {
@@ -290,7 +283,7 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, controllers: deps.controllers ?? (() => cachedControllers) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, token: deps.token ?? (() => hasToken) };
   return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
     if (req.method === "GET" && url.pathname === "/status") {
@@ -303,12 +296,19 @@ export function createHandler(deps = {}) {
     if (req.method === "GET" && url.pathname === "/board") {
       const store = load(dirs.dataDir);
       json(res, 200, {
-        boards: store.boards ?? {}, sync: store.sync ?? {}, wip_limit: cachedWipLimit,
+        boards: store.boards ?? {},
+        // Each board's own settings, defaults filled, and its GitHub sync.
+        settings: Object.fromEntries(Object.entries(store.boards ?? {}).map(([k, b]) => [k, boardSettings(b)])),
+        github: Object.fromEntries(Object.entries(store.boards ?? {}).map(([k, b]) => [k, githubView(b, status, dirs.token())])),
+        token: dirs.token(), settingsMoved: store.settingsMoved ?? null,
         workspaces: await dirs.workspaces(), adopted: store.adopted ?? null,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
-        github: githubView(store), controllers: dirs.controllers(),
-        agents: agentsOnCards(store, await dirs.agents(store), dirs.controllers()),
+        agents: agentsOnCards(store, await dirs.agents(store)),
       });
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/templates") {
+      json(res, 200, { templates: await dirs.templates() });
       return;
     }
     const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release" };
@@ -332,8 +332,8 @@ export function createHandler(deps = {}) {
           if (ws) store.boards[ws.id] = newBoard(ws.id, ws.name);
         }
         const out = writes[url.pathname] === "create"
-          ? ops.create(store, args, { agent: "owner (page)", now })
-          : { card: ops[writes[url.pathname]](store, args, { agent: "owner (page)", now }) };
+          ? ops.create(store, args, { agent: "owner (page)", person: true, now })
+          : { card: ops[writes[url.pathname]](store, args, { agent: "owner (page)", person: true, now }) };
         if (!out.duplicate) save(dirs.dataDir, store);
         json(res, 200, { ok: true, card: summary(out.card), duplicate: !!out.duplicate });
       } catch (e) {
@@ -341,10 +341,11 @@ export function createHandler(deps = {}) {
       }
       return;
     }
-    // The person's two choices of a workspace: the one that takes the cards
-    // from before each workspace had a board, and the one the repository's
-    // issues go to.
-    if (req.method === "POST" && (url.pathname === "/adopt" || url.pathname === "/sync-board")) {
+    // The person's choices on the page: the workspace that takes the cards
+    // from before each workspace had a board, the board that takes the
+    // repository the install synced before each board had its own, and a
+    // board's settings.
+    if (req.method === "POST" && (url.pathname === "/adopt" || url.pathname === "/sync-board" || url.pathname === "/settings")) {
       if (dirs.secret && req.headers["x-picode-proxy-secret"] !== dirs.secret) {
         json(res, 403, { error: "Writes go through PiCode's page relay." });
         return;
@@ -353,21 +354,24 @@ export function createHandler(deps = {}) {
       try { args = JSON.parse(await readBody(req) || "{}"); }
       catch { json(res, 400, { error: "Bad JSON body." }); return; }
       const ws = (await dirs.workspaces())?.find((w) => w.id === args.workspace);
-      if (!ws) { json(res, 400, { error: "Choose a workspace the Board is on in." }); return; }
       const store = load(dirs.dataDir);
+      // A board the person sees may belong to a workspace the Board was
+      // switched off in since: its settings can still be read, and saved.
+      if (!ws && !(url.pathname === "/settings" && store.boards?.[args.workspace])) { json(res, 400, { error: "Choose a workspace the Board is on in." }); return; }
       try {
+        let out = {};
         if (url.pathname === "/adopt") {
           const old = Object.keys(store.boards ?? {}).find((k) => isLegacy(store.boards[k]));
           if (!old) throw new Error("These cards already belong to a workspace.");
           adopt(store, old, ws);
         } else {
-          store.sync ??= {};
-          store.sync.github = { ...(store.sync.github ?? {}), board: ws.id };
-          if (!store.boards[ws.id]) store.boards[ws.id] = newBoard(ws.id, ws.name);
+          if (!store.boards[args.workspace]) store.boards[ws.id] = newBoard(ws.id, ws.name);
+          if (url.pathname === "/sync-board") out = { repo: placeRepo(store, args.workspace) };
+          else out = { settings: saveSettings(store, args.workspace, args.settings) };
         }
         save(dirs.dataDir, store);
-        if (url.pathname === "/sync-board") dirs.onSync().catch(() => {});
-        json(res, 200, { ok: true, board: ws.id });
+        if (url.pathname !== "/adopt") dirs.onSync().catch(() => {});
+        json(res, 200, { ok: true, board: args.workspace, ...out });
       } catch (e) {
         json(res, 400, { error: e.message });
       }
@@ -393,20 +397,23 @@ const DISPATCH_EVERY_MS = 60 * 1000;
 export async function dispatchPass(deps = {}) {
   const dir = deps.dataDir ?? dataDir, call = deps.call ?? hostCall;
   const store = load(dir);
-  const settings = await (deps.settings ?? hostSettings)().catch(() => null);
-  const template = String(settings?.values?.dispatch_template ?? "").trim();
-  if (!template) return;
+  // Each board names its own template; a board with no template
+  // dispatches nothing. Whether a launch asks first is the install's
+  // auto_dispatch, which the host reads.
+  const boards = Object.values(store.boards ?? {}).filter((b) => !isLegacy(b) && boardSettings(b).dispatch_template);
+  if (!boards.length) return;
   const workspaces = await call("/api/ext/v1/workspaces").catch(() => null);
   // A card's agent starts in the card's own workspace, and only while the
   // person keeps the Board on there. Cards that belong to no workspace yet
   // dispatch nothing.
   const on = onWorkspaces(workspaces?.workspaces);
   const by = process.env.PICODE_EXT_ID ?? "board";
-  const ready = Object.values(store.boards ?? {})
-    .filter((b) => !isLegacy(b) && on.some((w) => w.id === b.workspace))
+  const ready = boards
+    .filter((b) => on.some((w) => w.id === b.workspace))
     .flatMap((b) => Object.values(b.cards ?? {}).map((card) => ({ board: b, card })));
   for (const { board, card } of ready) {
     const workspaceId = board.workspace;
+    const { dispatch_template: template } = boardSettings(board);
     if (card.column !== "ready" || (card.history ?? []).some((h) => typeof h.event === "string" && h.event.startsWith("dispatch:"))) continue;
     let out;
     try {
@@ -439,6 +446,8 @@ async function tidyTick() {
   const on = await hostWorkspaces();
   if (!on) return;
   const store = load(dataDir);
+  // The settings not moved to each board yet: the sync tick does it.
+  if (!store.settingsMoved) { await syncTick(); return; }
   if (tidyBoards(store, on)) save(dataDir, store);
 }
 

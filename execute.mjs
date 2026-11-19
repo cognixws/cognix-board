@@ -2,7 +2,7 @@
 // Reads the call on stdin, answers on stdout. State lives in the
 // extension's own data dir (context.dataDir/boards.json), written atomically.
 // The domain rules live in rules.mjs, shared with the page's process.
-import { ops, load, save, summary, parseControllers, mayControl, controlNote } from "./rules.mjs";
+import { ops, load, save, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS } from "./rules.mjs";
 
 function fail(text) {
   process.stdout.write(JSON.stringify({ content: [{ type: "text", text }], isError: true }));
@@ -32,19 +32,18 @@ if (req.protocol !== "picode-tools/1" || req.capability !== "board") {
 const args = req.arguments ?? {};
 const dataDir = req.context?.dataDir;
 if (!dataDir) { fail("No data dir in caller context."); process.exit(0); }
-const wipLimit = Number(req.settings?.wip_limit) || 2;
 const now = new Date().toISOString();
 const store = load(dataDir);
-// The agents that control cards, from the settings the host sends with the
-// call. An agent outside a non-empty list reads and notes; the rules refuse
-// the rest, and list and next tell it so before it tries.
-const controllers = parseControllers(req.settings?.controllers);
 // The board is the one of the workspace the call comes from, unless the call
-// names another.
-const who = { agent: req.context.agent, workspace: req.context.workspace || "", wipLimit, now, controllers };
+// names another. Its own settings say which agents control its cards and how
+// many work at once (0.9.0); the install-wide ones are gone.
+const who = { agent: req.context.agent, workspace: req.context.workspace || "", now };
+let here = null;
+try { here = boardOf(store, args.board, who.workspace).board ?? null; } catch { /* the op names the boards there are */ }
+const controllers = here ? boardSettings(here).controllers : [];
 const outside = !mayControl(controllers, who.agent);
-const aside = outside ? "\n" + controlNote(controllers) : "";
-const control = controllers.length ? { control: { controllers, you: !outside } } : {};
+const aside = outside ? "\n" + controlNote(controllers, here?.name) : "";
+const control = controllers.length ? { control: { board: here.name || here.id, controllers, you: !outside } } : {};
 
 // Each op either answers or throws the user-facing refusal.
 const tools = {
@@ -92,7 +91,11 @@ const tools = {
 };
 
 const fn = tools[req.tool];
-if (fn && !args.board && !who.workspace) {
+if (fn && CONTROL_TOOLS.includes(req.tool) && !store.settingsMoved) {
+  // An install from before 0.9.0 whose process has not yet moved the
+  // install's settings to each board: who controls cards is not known yet.
+  fail("Board is moving its settings to each workspace's board. Try again in a minute; list, next and comment work meanwhile.");
+} else if (fn && !args.board && !who.workspace) {
   const names = Object.values(store.boards).map((b) => b.name || b.id).join(", ");
   fail(`This agent is in no workspace, so say which board: pass board with a workspace's name.${names ? ` Boards: ${names}.` : ""}`);
 } else if (!fn) fail(`Unknown tool ${req.tool}: list, next, claim, release, move, comment, create.`);

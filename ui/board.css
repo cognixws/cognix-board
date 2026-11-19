@@ -72,12 +72,39 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-seg button[aria-pressed="true"] { background: var(--bd-fill-3); color: var(--pc-text); font-weight: 600; }
 
 /* Top of the page */
-.bd-top { display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; padding: 20px 24px 16px; flex: none; min-height: 110px; }
+/* The title row has the page's whole width; under it, the summary on the
+   left and the tools on the right. */
+.bd-top { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 8px 24px; padding: 20px 24px 16px; flex: none; min-height: 110px; }
+/* Its width comes from the page, never from the name it shows: a long name
+   must not widen the page, it ends in an ellipsis. */
+.bd-top > .bd-headline { flex: 1 0 100%; contain: inline-size; }
 .bd-root.is-under .bd-top { box-shadow: 0 1px 0 var(--bd-line); }
-.bd-hero { min-width: 0; }
+.bd-hero { min-width: 0; flex: 1 1 auto; }
 .bd-title { font-size: 22px; line-height: 28px; font-weight: 600; letter-spacing: -0.015em; }
-/* The workspace whose board this is: a name, or the picker when Board is on in several. */
+/* Whose board this is, at the title's weight: "Board · PiCode", where the
+   workspace is the picker itself (a native select dressed as the title), so
+   the way to another board is always where the name is. */
 .bd-headline { display: flex; align-items: center; gap: 12px; min-width: 0; min-height: var(--pc-ctl-h); }
+.bd-title { display: flex; align-items: center; min-width: 0; margin: 0; flex: 0 1 auto; }
+.bd-title-sep { margin: 0 8px; color: var(--bd-muted); font-weight: 400; }
+/* A select is as wide as its longest option. The name it shows sits hidden
+   in the wrapper and gives it its width; the select is laid over it, so
+   the chevron follows the name and a name too long for the row ends in an
+   ellipsis. */
+.bd-pick { position: relative; display: inline-flex; align-items: center; min-width: 0; margin-left: -6px; flex: 0 1 auto; }
+.bd-pick-size { visibility: hidden; display: block; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; height: var(--pc-ctl-h); line-height: calc(var(--pc-ctl-h) - 2px); padding: 0 30px 0 6px; border: 1px solid transparent; }
+.bd-title-pick { position: absolute; inset: 0; width: 100%; height: 100%; appearance: none; -webkit-appearance: none; font: inherit; letter-spacing: inherit; color: var(--pc-text); background: transparent; border: 1px solid transparent; border-radius: var(--pc-radius); padding: 0 30px 0 6px; margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; transition: background var(--bd-fast) var(--bd-ease), border-color var(--bd-fast) var(--bd-ease); }
+.bd-title-pick:hover { background: var(--bd-fill-2); border-color: var(--bd-btn-line); }
+.bd-title-pick:focus-visible { outline: 2px solid var(--pc-accent); outline-offset: 2px; }
+.bd-title-pick option { font-size: 14px; font-weight: 400; color: var(--pc-text); background: var(--pc-panel); }
+/* The chip and the gear sit right after the title and never squeeze it:
+   the chip keeps its mark and repository (the state is in its label and
+   in the panel), and a long repository name ends in an ellipsis. */
+.bd-head-tools { display: inline-flex; align-items: center; gap: 4px; flex: none; }
+.bd-head-tools .bd-sync { margin-right: 0; white-space: nowrap; max-width: 220px; }
+.bd-head-tools .bd-sync > span { overflow: hidden; text-overflow: ellipsis; }
+.bd-head-tools .bd-sync > span:last-child { display: none; }
+.bd-pick-chev { position: absolute; right: 8px; width: 16px; height: 16px; color: var(--bd-muted); pointer-events: none; }
 .bd-ws { position: relative; top: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 28px; color: var(--bd-muted); }
 /* A long workspace name ends in an ellipsis, never at a word that reads as the whole name. */
 .bd-headline .pc-select, .bd-banner .pc-select { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -383,9 +410,14 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 /* Narrow panes and the phone */
 @container bd (max-width: 720px) {
   .bd-top { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 16px 12px; min-height: 0; }
-  /* The app's own bar already says Board on a narrow page; the heading stays for a screen reader. */
-  .bd-title { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  /* The app's own bar already says Board on a narrow page: the word stays
+     for a screen reader, and the workspace whose board it is stays in view. */
+  .bd-title { font-size: 18px; }
+  .bd-title-word, .bd-title-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .bd-pick-size { height: 44px; line-height: 42px; }
+  .bd-head-tools .bd-sync { max-width: 120px; }
   .bd-live { margin-top: 0; font-size: 15px; }
+  .bd-top > .bd-headline { flex: none; }
   .bd-tools { align-items: stretch; }
   .bd-toolrow { justify-content: space-between; }
   .bd-toolrow.is-status { min-height: 0; justify-content: flex-start; }
@@ -429,6 +461,34 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-toast { left: 16px; right: 16px; transform: none; justify-content: space-between; white-space: normal; }
 }
 @keyframes bd-up { from { transform: translateY(32px); opacity: 0; } }
+
+/* The open board's settings, in the side panel the card details use. */
+.bd-s-title { font-size: 15px; font-weight: 600; color: var(--pc-text); margin: 0; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bd-settings .bd-d-head { padding-top: 14px; }
+.bd-s-form { display: block; margin: 0; }
+.bd-s-form .bd-d-sec:first-child { margin-top: 4px; border-top: 0; padding-top: 4px; }
+.bd-s-form .bd-d-sec { display: flex; flex-direction: column; gap: 6px; }
+.bd-s-form .bd-d-label { margin: 0 0 2px; }
+.bd-s-form .bd-f + .bd-s-help { margin-top: -2px; }
+.bd-s-help { margin: 0 0 6px; font-size: 12px; line-height: 17px; color: var(--bd-muted); }
+.bd-s-num { width: 96px; }
+.bd-s-wide { width: 100%; }
+.bd-s-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 17px; color: var(--bd-muted); }
+.bd-s-state .bd-gh { width: 14px; height: 14px; fill: currentColor; flex: none; }
+.bd-s-state .bd-sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pc-warn); flex: none; }
+.bd-s-state span { flex: 1; min-width: 0; }
+.bd-s-state .bd-link { flex: none; font-size: 12px; }
+.bd-s-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--bd-line); font-size: 12px; color: var(--bd-muted); }
+.bd-s-foot .bd-link { font-size: 12px; }
+.bd-s-actions { align-items: center; justify-content: flex-end; }
+.bd-s-actions .bd-err { margin-right: auto; min-width: 0; }
+.bd-btn[aria-disabled="true"] { cursor: progress; }
+.bd-s-form .pc-select { background-color: var(--pc-elevated); }
+.bd-s-form .bd-input[aria-invalid="true"] { border-color: var(--pc-danger); }
+.bd-s-fielderr { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; line-height: 17px; color: var(--pc-danger); }
+.bd-s-fielderr .bd-i, .bd-s-err .bd-i { width: 14px; height: 14px; flex: none; margin-top: 1px; }
+.bd-s-err { display: inline-flex; align-items: flex-start; gap: 6px; color: var(--pc-danger); }
+.bd-inline-i { width: 13px; height: 13px; vertical-align: -2px; }
 
 /* A redraw must not replay an entrance that already happened. */
 .bd-root .is-still { animation: none; }

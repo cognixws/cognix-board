@@ -26,8 +26,10 @@ another human, marked on every card you read.
 
 ## A board with controllers
 
-The person can name the agents that control cards. `list` and `next` tell
-you when they have: the answer ends with who controls the board. If you are
+The person can name the agents that control cards, board by board: each
+workspace's board has its own list, and its own limit of agents in Doing.
+`list` and `next` tell you when a board has one: the answer ends with who
+controls that board. If you are
 not one of them, `create`, `claim`, `move` and `release` are refused, and
 the loop above becomes:
 

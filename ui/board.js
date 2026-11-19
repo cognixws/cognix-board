@@ -67,8 +67,11 @@ const places = await doors.use("places");
 
 // What the person chose on this page, as opposed to D, what the store says.
 const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
-  toast: null, ask: null, move: null, syncOpen: false, keysOpen: false, note: "", askText: "", askError: "",
-  focusCard: null, focusDrawer: false, fresh: null, savedBoard: null, wsPick: null, adoptSeen: null };
+  toast: null, ask: null, move: null, keysOpen: false, note: "", askText: "", askError: "",
+  focusCard: null, focusDrawer: false, fresh: null, savedBoard: null, wsPick: null, adoptSeen: null, movedSeen: null,
+  // The open board's settings panel: the draft the person is editing, kept
+  // across redraws, and what the last save said.
+  setOpen: false, form: null, formErr: "", saving: false, templates: undefined };
 let D = null;            // the last good GET /board answer
 let failed = false;      // the last read failed
 let fails = 0;           // reads failed in a row
@@ -107,7 +110,10 @@ const wsPick = () => { const w = onWs(); return w.some((x) => x.id === S.wsPick)
 const wsSelect = (label) => `<select class="pc-select" id="bd-ws-pick" aria-label="${label}">${onWs().map((w) => `<option value="${esc(w.id)}" ${w.id === wsPick() ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select>`;
 const cards = () => { const b = board(); return b ? Object.values(b.cards || {}) : []; };
 const byId = (id) => { const b = board(); return b ? b.cards[id] : undefined; };
-const wip = () => (D && D.wip_limit) || 2;
+// The open board's own settings, defaults filled by the process.
+const DEFAULTS = { github_repo: "", controllers: [], wip_limit: 2, dispatch_template: "" };
+const bset = () => (D && D.settings && S.boardId && D.settings[S.boardId]) || DEFAULTS;
+const wip = () => bset().wip_limit || 2;
 const history = (c) => c.history || [];
 const labels = (c) => c.labels || [];
 const blockers = (c) => c.blockedBy || [];
@@ -137,12 +143,12 @@ const agentOf = (c) => (c.assignee ? agentById(c.assignee.agent) : null);
 // person moves any card here, so the drawer says it of agents only, and only
 // on a board that names them.
 function controlLine() {
-  const all = (D && Array.isArray(D.controllers) ? D.controllers : []).map(agentById);
+  const all = bset().controllers.map(agentById);
   if (!all.length) return "";
   // An agent the page cannot name (removed, or the host away) is counted,
   // never shown by its id.
   const names = all.filter((a) => a.known).map((a) => `<b>${esc(a.name)}</b>`), rest = all.length - names.length;
-  if (!names.length) return `<p class="bd-d-trust" id="bd-control">Among agents, only ${rest < 2 ? "the one" : "the " + rest} named in Board settings ${rest < 2 ? "moves" : "move"} cards.</p>`;
+  if (!names.length) return `<p class="bd-d-trust" id="bd-control">Among agents, only ${rest < 2 ? "the one" : "the " + rest} named in this board's settings ${rest < 2 ? "moves" : "move"} cards.</p>`;
   if (rest) names.push(rest < 2 ? "1 other" : rest + " others");
   const list = names.length < 2 ? names[0] : names.slice(0, -1).join(", ") + " and " + names[names.length - 1];
   return `<p class="bd-d-trust" id="bd-control">Among agents, only ${list} ${all.length < 2 ? "moves" : "move"} cards.</p>`;
@@ -278,7 +284,7 @@ function boardHTML() {
   if (!cards().length) {
     // Board is on in no workspace and nothing is stored: there is no board to add a card to.
     if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
-    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>${gh().state !== "off" && issuesHere() ? "GitHub issues and agents" : "Agents"} add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
+    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>${gh().state !== "off" ? "GitHub issues and agents" : "Agents"} add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
   }
   if (!cards().filter(matches).length) {
     return `<div class="bd-board"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
@@ -368,25 +374,24 @@ function liveHTML() {
   return bits.join("");
 }
 
-const gh = () => (D && D.github) || { state: "off" };
-// The repository's issues go to one workspace's board: the chip, and what
-// the page says of the sync, show on that board only (on every board while
-// none is recorded).
-const issuesHere = () => { const g = gh(); return !g.board || g.board === S.boardId; };
+// Each board syncs its own repository, or none.
+const gh = () => (D && D.github && S.boardId && D.github[S.boardId]) || { state: "off" };
+const syncWord = (g) => (g.state === "ok" ? (g.lastOk ? "Synced " + ago(g.lastOk) : "Waiting for the first sync") : g.why === "settings" || g.why === "notoken" ? "Sync paused" : g.why === "token" ? "Sync stopped" : "Trying again");
+// The chip sits with the board's settings and opens them.
 function syncChip() {
   const g = gh();
-  if (g.state === "off" || !issuesHere()) return "";
-  const name = g.repo ? `<span>${esc(g.repo)}</span>` : "<span>GitHub</span>";
+  if (g.state === "off") return "";
+  const name = `<span>${esc(g.repo || "GitHub")}</span>`;
   if (failed) return `<span class="bd-sync">${GH}${name}</span>`;
   const ok = g.state === "ok";
-  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="sync" aria-haspopup="dialog" aria-expanded="${S.syncOpen}">${GH}${name}${ok ? "" : '<i class="bd-sync-dot"></i>'}<span>${ok ? (g.lastOk ? ago(g.lastOk) : "Waiting for the first sync") : g.why === "settings" || g.why === "workspace" ? "Sync paused" : g.why === "token" ? "Sync stopped" : "Trying again"}</span></button>`;
+  return `<button class="bd-sync ${ok ? "" : "is-bad"}" type="button" data-act="board-settings" aria-label="GitHub sync: ${esc(g.repo || "")}, ${esc(syncWord(g))}. Open board settings">${GH}${name}${ok ? "" : '<i class="bd-sync-dot"></i>'}<span>${esc(syncWord(g).replace(/^Synced /, ""))}</span></button>`;
 }
 // Why the sync stopped, as the one sentence the banner and the popover share.
 function syncWhy(g) {
   // With the door the button takes the person there; without it the sentence says where.
   if (g.why === "settings") return "COGNIX[WS] couldn't open the settings saved for Board, so GitHub sync is paused." + (places ? "" : " Open Extensions, then Board, to check them.");
+  if (g.why === "notoken") return `This board syncs ${g.repo}, but no GitHub token is saved yet.` + (places ? "" : " Add one in Extensions, under Board.");
   if (g.why === "token") return "GitHub refused the saved access token, so new issues aren't arriving." + (places ? "" : " Enter a new token in Extensions, under Board.");
-  if (g.why === "workspace") return `Board is on in ${onWs().length} workspaces, so choose the one that gets the issues${g.repo ? " from " + g.repo : ""}.`;
   return "The last sync failed, so new issues may be missing. Board tries again within 5 minutes.";
 }
 function bannerHTML() {
@@ -399,9 +404,15 @@ function bannerHTML() {
   if (loose && n && onWs().length > 1) return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>${n === 1 ? "1 card belongs" : n + " cards belong"} to no workspace</b><span>Each workspace now has its own board, so choose the one ${n === 1 ? "this card belongs" : "these cards belong"} to.</span></div>${wsSelect("Workspace for these cards")}<button class="bd-btn" type="button" data-act="adopt">Move cards</button></div>`;
   const moved = D.adopted;
   if (moved && moved.at !== S.adoptSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Cards moved to ${esc(moved.name)}</b><span>Each workspace has its own board now, and your ${moved.cards === 1 ? "card is" : moved.cards + " cards are"} on ${esc(moved.name)}'s.</span></div><button class="bd-btn" type="button" data-act="adopted-ok">OK</button></div>`;
+  // The repository the install synced before each board had its own, when
+  // nothing said which board it belongs to.
+  const waiting = D.settingsMoved && D.settingsMoved.repo;
+  if (waiting && onWs().length) return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues from ${esc(waiting)} need a board</b><span>Each board now has its own repository, so choose the board that gets these issues.</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues</button></div>`;
+  // Said once: the install's settings now live on each board.
+  const sm = D.settingsMoved;
+  if (sm && sm.copied && sm.copied.length && sm.at !== S.movedSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Each board has its own settings now</b><span>Board copied its old settings to ${boardList().filter((b) => !b.loose).length === 1 ? "this board" : "every board"}. Change them with ${icon("gear", "bd-inline-i")} beside the title.</span></div><button class="bd-btn" type="button" data-act="moved-ok">OK</button></div>`;
   const g = gh();
-  if (g.state === "stopped" && g.why === "workspace") return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues need a workspace</b><span>${syncWhy(g)}</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues</button></div>`;
-  if (g.state === "stopped" && issuesHere()) return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : "Open settings"}</button>` : ""}</div>`;
+  if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "notoken" ? "GitHub sync needs a token" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : g.why === "notoken" ? "Add token" : "Open settings"}</button>` : ""}</div>`;
   return "";
 }
 function needsHTML() {
@@ -466,6 +477,72 @@ function drawerHTML() {
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
   return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
 }
+// The open board's settings, in the side panel the card details use: the
+// board stays in view while the person decides. The GitHub credentials are
+// the install's, in Extensions; everything else here is this board's.
+function settingsHTML() {
+  const f = S.form || bset(), g = gh(), still = shown.drawer ? "is-still" : "";
+  const name = boardName() || "this workspace";
+  const tpls = S.templates;
+  const tplField = Array.isArray(tpls)
+    ? `<select class="pc-select bd-s-wide" id="bd-s-tpl" aria-describedby="bd-s-tpl-h"><option value="" ${f.dispatch_template ? "" : "selected"}>None (ready cards wait)</option>${tpls.map((t) => `<option value="${esc(t.id)}" ${t.id === f.dispatch_template ? "selected" : ""}>${esc(t.name)}</option>`).join("")}${f.dispatch_template && !tpls.some((t) => t.id === f.dispatch_template) ? `<option value="${esc(f.dispatch_template)}" selected>${esc(f.dispatch_template)} (not found)</option>` : ""}</select>`
+    : `<input class="bd-input" id="bd-s-tplid" data-set="dispatch_template" value="${esc(f.dispatch_template)}" placeholder="${tpls === null ? "Template id" : "Loading templates"}" aria-describedby="bd-s-tpl-h">`;
+  let sync = "";
+  if (g.state === "ok") sync = `<p class="bd-s-state">${GH}<span>${esc(syncWord(g))}, ${g.issues} ${g.issues === 1 ? "issue" : "issues"}</span><button class="bd-link" type="button" data-act="syncnow">Sync now</button></p>`;
+  else if (g.state === "stopped") sync = `<p class="bd-s-state is-bad"><i class="bd-sync-dot"></i><span>${esc(syncWhy(g))}</span>${places && g.why !== "github" ? `<button class="bd-link" type="button" data-act="settings">${g.why === "notoken" ? "Add token" : "Open Extensions"}</button>` : g.why === "github" ? `<button class="bd-link" type="button" data-act="syncnow">Sync now</button>` : ""}</p>`;
+  return `<div class="bd-scrim ${still}" data-act="set-close"></div><aside class="bd-drawer bd-settings ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-labelledby="bd-s-title"><div class="bd-d-head"><h2 class="bd-s-title" id="bd-s-title">${esc(name)} board settings</h2><button class="bd-btn is-icon is-quiet" type="button" data-act="set-close" aria-label="Close">${icon("x")}</button></div>
+<form class="bd-d-scroll bd-s-form" id="bd-s-form" novalidate data-keep="settings">
+<section class="bd-d-sec"><h3 class="bd-d-label">GitHub</h3>
+<label class="bd-f"><span>Repository</span><input class="bd-input" id="bd-s-repo" data-set="github_repo" value="${esc(f.github_repo)}" placeholder="owner/repo" autocomplete="off" spellcheck="false" aria-describedby="${errAt("repo") ? "bd-s-err " : ""}bd-s-repo-h" ${errAt("repo") ? 'aria-invalid="true"' : ""}></label>${errAt("repo") ? fieldErr() : ""}
+<p class="bd-s-help" id="bd-s-repo-h">Its issues become cards on this board, and notes go back to them. Leave it empty to sync nothing here.</p>${sync}</section>
+<section class="bd-d-sec"><h3 class="bd-d-label">Agents</h3>
+<label class="bd-f"><span>Agents that control cards</span><input class="bd-input" id="bd-s-ctl" data-set="controllers" value="${esc(Array.isArray(f.controllers) ? f.controllers.join(", ") : f.controllers)}" placeholder="Every agent" autocomplete="off" spellcheck="false" aria-describedby="bd-s-ctl-h"></label>
+<p class="bd-s-help" id="bd-s-ctl-h">Agent ids, separated by commas. Only these agents create and move cards here; the others can only write notes. Empty lets every agent.</p>
+<label class="bd-f"><span>Agents working at once</span><input class="bd-input bd-s-num" id="bd-s-wip" data-set="wip_limit" type="number" inputmode="numeric" min="1" max="20" value="${esc(f.wip_limit)}" aria-describedby="${errAt("wip") ? "bd-s-err " : ""}bd-s-wip-h" ${errAt("wip") ? 'aria-invalid="true"' : ""}></label>${errAt("wip") ? fieldErr() : ""}
+<p class="bd-s-help" id="bd-s-wip-h">Agents take no new card once this many are in Doing. You can still move cards there yourself.</p></section>
+<section class="bd-d-sec"><h3 class="bd-d-label">Ready cards</h3>
+<label class="bd-f"><span>Template agent</span>${tplField}</label>
+<p class="bd-s-help" id="bd-s-tpl-h">A card that moves to Ready starts an agent from this template, in this workspace. Each start waits for your OK in the Inbox, unless Extensions lets agents start without asking.</p>
+</section>
+${places ? `<p class="bd-s-foot">The GitHub token, and whether a start asks first, are shared by every board. <button class="bd-link" type="button" data-act="settings">Open Extensions</button></p>` : ""}
+</form><div class="bd-d-compose bd-s-actions"><span class="bd-err bd-s-err" role="alert">${S.formErr && !errAt("repo") && !errAt("wip") ? icon("alert") + esc(S.formErr) : ""}</span><button class="bd-btn" type="button" data-act="set-close">Cancel</button><button class="bd-btn is-primary" type="button" data-act="set-save" ${S.saving ? 'aria-disabled="true"' : ""}>${S.saving ? "Saving…" : "Save"}</button></div></aside>`;
+}
+// Which field the last refusal was about: the message then sits under it.
+const errAt = (field) => !!S.formErr && (field === "repo" ? /repositor/i.test(S.formErr) : /working at once/i.test(S.formErr));
+const fieldErr = () => `<p class="bd-s-fielderr" id="bd-s-err" role="alert">${icon("alert")}<span>${esc(S.formErr)}</span></p>`;
+function openSettings() {
+  if (!D || !S.boardId || failed) return;
+  S.open = null; S.move = null; S.ask = null; S.keysOpen = false;
+  S.setOpen = true; S.form = { ...bset() }; S.formErr = ""; S.setFocus = "#bd-s-repo";
+  render();
+  // The templates a ready card can start, read once per page.
+  if (S.templates === undefined) call("/templates").then((r) => { S.templates = Array.isArray(r.templates) ? r.templates : null; }, () => { S.templates = null; }).then(() => { if (S.setOpen) render(); });
+}
+// Closing gives the focus back to the gear that opened the panel.
+function closeSettings() {
+  S.setOpen = false; S.form = null; S.formErr = "";
+  render();
+  const back = root.querySelector('button[aria-label="Board settings"]');
+  if (back) back.focus({ preventScroll: true });
+}
+async function saveSettings() {
+  if (!S.form || S.saving) return;
+  const f = S.form;
+  // Checked here first so the person reads what to fix at once; the process checks again.
+  const wipN = Number(f.wip_limit);
+  if (!Number.isInteger(wipN) || wipN < 1 || wipN > 20) { S.formErr = "Agents working at once is a whole number from 1 to 20."; S.setFocus = "#bd-s-wip"; render(); return; }
+  S.saving = true; S.formErr = ""; render();
+  try {
+    await call("/settings", { workspace: S.boardId, settings: { ...f, wip_limit: wipN } });
+    S.saving = false; S.setOpen = false; S.form = null;
+    toast("Settings saved for " + (boardName() || "this board"));
+    await refresh(true);
+  } catch (e) {
+    S.saving = false; S.formErr = e.message;
+    S.setFocus = /repository/i.test(e.message) ? "#bd-s-repo" : /working at once/i.test(e.message) ? "#bd-s-wip" : null;
+    render();
+  }
+}
 function popHTML() {
   let out = "";
   if (S.ask) {
@@ -478,10 +555,6 @@ function popHTML() {
   if (S.move) {
     const c = byId(S.move.id);
     if (c) out += `<div class="bd-pop bd-menu ${shown.move ? "is-still" : ""}" role="menu" data-state="open" aria-label="Move to" style="left:${S.move.x}px;top:${S.move.y}px"><p>Move ${esc(label(c))} to</p>${STAGES.map(({ id, name }, i) => `<button type="button" role="menuitem" data-act="moveto" data-stage="${id}" ${c.column === id ? 'aria-current="true"' : ""}>${glyph(id)}${name}<kbd>${i + 1}</kbd></button>`).join("")}</div>`;
-  }
-  if (S.syncOpen) {
-    const g = gh(), ok = g.state === "ok";
-    out += `<div class="bd-pop ${shown.sync ? "is-still" : ""}" role="dialog" data-state="open" aria-label="GitHub sync" style="right:24px;top:50px;width:300px"><h3>GitHub</h3>${ok ? "<p>Issues become cards, and notes go back to the issue.</p>" : ""}<dl class="bd-facts">${g.repo ? `<dt>Repository</dt><dd>${esc(g.repo)}</dd>` : ""}<dt>Last sync</dt><dd>${g.lastOk ? ago(g.lastOk) : "Not yet"}</dd>${ok ? `<dt>Issues</dt><dd>${g.issues}</dd>` : ""}</dl><div class="bd-pop-row">${places ? `<button class="bd-btn" type="button" data-act="settings">Settings</button>` : ""}${g.why === "settings" || g.why === "token" ? "" : `<button class="bd-btn" type="button" data-act="syncnow">${icon("refresh")}Sync now</button>`}</div></div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];
@@ -520,13 +593,17 @@ function render() {
 
   const narrow = isNarrow();
   const list = boardList();
-  const pick = list.length > 1 ? `<select class="pc-select" id="bd-board-pick" aria-label="Workspace">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}</select>` : list.length === 1 && !list[0].loose ? `<span class="bd-ws" title="Workspace">${esc(list[0].name)}</span>` : "";
+  // Whose board this is, at the title's weight, and always the way to another
+  // one: the workspaces the Board is on in, and (with the door) where to turn
+  // it on in another.
+  const pick = list.length ? `<span class="bd-title-sep" aria-hidden="true">·</span><span class="bd-pick"><span class="bd-pick-size" aria-hidden="true">${esc((list.find((b) => b.id === S.boardId) || list[0]).name)}</span><select class="bd-title-pick" id="bd-board-pick" aria-label="Workspace whose board this is">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}${places ? `<option value="__add">Turn Board on in another workspace…</option>` : ""}</select>${icon("chev", "bd-pick-chev")}</span>` : "";
+  const gear = D && S.boardId && !failed ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="board-settings" aria-label="Board settings" title="Board settings" aria-expanded="${S.setOpen}">${icon("gear")}</button>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}${places ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="settings" aria-label="Board settings" title="Board settings">${icon("gear")}</button>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-hero"><div class="bd-headline"><h1 class="bd-title">Board</h1>${pick}</div><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools"><div class="bd-toolrow is-status">${syncChip()}</div>${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${drawerHTML()}${popHTML()}${toast}`;
-  shown = { drawer: !!(S.open && byId(S.open)), ask: !!S.ask, move: !!S.move, sync: S.syncOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
+  root.innerHTML = `<header class="bd-top"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><div class="bd-hero"><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
+  shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
   measure();
@@ -534,6 +611,7 @@ function render() {
   if (tab) { const row = tab.parentElement, over = tab.offsetLeft + tab.offsetWidth - row.clientWidth + 28; if (over > row.scrollLeft) row.scrollLeft = over; else if (tab.offsetLeft < row.scrollLeft) row.scrollLeft = tab.offsetLeft; }
   let target = null;
   if (S.focusDrawer) target = root.querySelector("#bd-drawer");
+  else if (S.setFocus) { target = root.querySelector(S.setFocus); S.setFocus = null; }
   else if (S.ask && (S.ask.focus || focusId === "bd-ask")) target = root.querySelector("#bd-ask");
   else if (S.move && S.move.focus) target = root.querySelector('.bd-menu button:not([aria-current="true"])');
   // The field or button that had the focus, when it is still there; else the card it came from.
@@ -586,7 +664,7 @@ function go(opening) {
 function ask(kind, id, x, y) {
   S.ask = { kind, id, focus: true, x: Math.max(16, Math.min(root.clientWidth - 316, x)), y: Math.max(16, Math.min(root.clientHeight - 230, y)) };
   S.askText = kind === "merge" ? "merge " : ""; S.askError = "";
-  S.move = null; S.syncOpen = S.keysOpen = false;
+  S.move = null; S.keysOpen = false;
   render();
 }
 // Done asks for the merge that shipped the card, or the answer to a decision.
@@ -677,7 +755,7 @@ window.addEventListener("pointercancel", (e) => endDrag(e, true));
 /* ── Clicks ───────────────────────────────────────────────── */
 function openNew() {
   if (failed || !D || dlg.open) return;
-  S.syncOpen = S.keysOpen = false; S.move = null; S.ask = null;
+  S.keysOpen = false; S.move = null; S.ask = null;
   document.getElementById("bd-f-err").textContent = "";
   render();
   dlg.showModal();
@@ -694,9 +772,8 @@ function act(name, el) {
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
     case "view": S.view = el.dataset.view === "list" ? "list" : "board"; S.move = null; if (pageState) pageState.set("view", S.view).catch(() => {}); render(); break;
     case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); else delete S.expanded[el.dataset.stage]; render(); break;
-    case "sync": S.syncOpen = !S.syncOpen; S.keysOpen = false; render(); break;
-    case "keys": S.keysOpen = !S.keysOpen; S.syncOpen = false; render(); break;
-    case "syncnow": S.syncOpen = false; write("/sync", {}, "Syncing with GitHub").then(() => setTimeout(() => refresh(true), 2500)); break;
+    case "keys": S.keysOpen = !S.keysOpen; render(); break;
+    case "syncnow": write("/sync", {}, "Syncing with GitHub").then(() => setTimeout(() => refresh(true), 2500)); break;
     case "retry": refresh(true); break;
     // Door P. The call is made inside the click, which is what the host checks.
     case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
@@ -704,7 +781,11 @@ function act(name, el) {
     case "adopt": chooseWorkspace("/adopt", (name) => "Cards moved to " + name, true); break;
     case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false); break;
     case "adopted-ok": S.adoptSeen = D && D.adopted ? D.adopted.at : null; if (pageState && S.adoptSeen) pageState.set("adopted-seen", S.adoptSeen).catch(() => {}); render(); break;
-    case "settings": S.syncOpen = false; go(places.settings()); render(); break;
+    case "settings": go(places.settings()); render(); break;
+    case "board-settings": openSettings(); break;
+    case "set-close": closeSettings(); break;
+    case "set-save": saveSettings(); break;
+    case "moved-ok": S.movedSeen = D && D.settingsMoved ? D.settingsMoved.at : null; if (pageState && S.movedSeen) pageState.set("moved-seen", S.movedSeen).catch(() => {}); render(); break;
     case "undo": { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); } break; }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;
     case "merge": case "decide": { const r = el.getBoundingClientRect(), p = at(r.right, r.bottom); askDone(id, p.x - 300, p.y + 6); break; }
@@ -741,21 +822,27 @@ root.addEventListener("click", (e) => {
   const rail = e.target.closest("[data-rail]");
   if (rail) { if (rail.dataset.rail === "done") setDoneOpen(true); else S.expanded[rail.dataset.rail] = true; render(); return; }
   const c = e.target.closest("[data-card]");
-  if (c && !e.target.closest(".bd-pop")) { S.open = c.dataset.card; S.note = ""; S.focusDrawer = true; S.syncOpen = S.keysOpen = false; S.move = null; render(); return; }
-  if ((S.syncOpen || S.keysOpen || S.move) && !e.target.closest(".bd-pop")) { S.syncOpen = S.keysOpen = false; S.move = null; render(); }
+  if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; render(); return; }
+  if ((S.keysOpen || S.move) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; render(); }
 });
+root.addEventListener("submit", (e) => { if (e.target.id === "bd-s-form") { e.preventDefault(); saveSettings(); } });
 root.addEventListener("input", (e) => {
   if (e.target.id === "bd-q") { S.q = e.target.value; render(); }
   else if (e.target.id === "bd-note") S.note = e.target.value;
   else if (e.target.id === "bd-ask") S.askText = e.target.value;
+  else if (S.form && e.target.dataset.set) S.form[e.target.dataset.set] = e.target.value;
 });
 function openBoard(id) {
   S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.expanded = {};
+  S.setOpen = false; S.form = null;
   if (pageState) pageState.set("board", id).catch(() => {});
 }
 root.addEventListener("change", (e) => {
   if (e.target.id === "bd-ws-pick") { S.wsPick = e.target.value; return; }
+  if (e.target.id === "bd-s-tpl") { if (S.form) S.form.dispatch_template = e.target.value; return; }
   if (e.target.id !== "bd-board-pick") return;
+  // The last choice is not a board: it opens where the Board is turned on.
+  if (e.target.value === "__add") { e.target.value = S.boardId || ""; go(places.settings()); return; }
   openBoard(e.target.value); render();
 });
 // The person's choice of a workspace: for the cards no workspace has, or for
@@ -814,7 +901,8 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Escape") {
     if (S.ask) { S.focusCard = S.ask.id; S.ask = null; }
     else if (S.move) { S.focusCard = S.move.id; S.move = null; }
-    else if (S.syncOpen || S.keysOpen) S.syncOpen = S.keysOpen = false;
+    else if (S.keysOpen) S.keysOpen = false;
+    else if (S.setOpen) { closeSettings(); e.preventDefault(); return; }
     else if (S.open) { S.focusCard = S.open; S.open = null; S.note = ""; }
     else if (S.q) S.q = "";
     else return;
@@ -830,7 +918,7 @@ document.addEventListener("keydown", (e) => {
   if (inField || !D) return;
   if (e.key === "n" || e.key === "N") { e.preventDefault(); openNew(); return; }
   if (e.key === "/") { const q = root.querySelector("#bd-q"); if (q) { e.preventDefault(); q.focus(); } return; }
-  if (e.key === "?") { e.preventDefault(); S.keysOpen = !S.keysOpen; S.syncOpen = false; render(); return; }
+  if (e.key === "?") { e.preventDefault(); S.keysOpen = !S.keysOpen; render(); return; }
   const cur = el.closest ? el.closest(".bd-card, .bd-row, .bd-line") : null;
   if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.focusDrawer = true; render(); return; }
   if ((e.key === "m" || e.key === "M") && cur && byId(cur.dataset.card) && !failed) {
@@ -845,7 +933,7 @@ document.addEventListener("keydown", (e) => {
     S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, y)) };
     S.ask = null; render(); return;
   }
-  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) || S.open) return;
+  if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) || S.open || S.setOpen) return;
   const cols = grid();
   if (!cols.length) return;
   e.preventDefault();
@@ -867,6 +955,7 @@ if (pageState) {
   try { const e = await pageState.get("view"); if (e && e.value === "list") S.view = "list"; } catch { /* starts as the board */ }
   try { const e = await pageState.get("board"); if (e && typeof e.value === "string") S.savedBoard = e.value; } catch { /* opens the first board */ }
   try { const e = await pageState.get("adopted-seen"); if (e && typeof e.value === "string") S.adoptSeen = e.value; } catch { /* says it once more */ }
+  try { const e = await pageState.get("moved-seen"); if (e && typeof e.value === "string") S.movedSeen = e.value; } catch { /* says it once more */ }
 }
 
 let reading = false, again = false;
