@@ -38,6 +38,11 @@ const I = {
   list: '<path d="M3 12h.01"/><path d="M3 18h.01"/><path d="M3 6h.01"/><path d="M8 12h13"/><path d="M8 18h13"/><path d="M8 6h13"/>',
   info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
   help: '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  // Links (0.11.0): one glyph per kind of thing a card links to.
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
 };
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const GH = '<svg class="bd-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>';
@@ -117,6 +122,7 @@ const wip = () => bset().wip_limit || 2;
 const history = (c) => c.history || [];
 const labels = (c) => c.labels || [];
 const blockers = (c) => c.blockedBy || [];
+const linksOf = (c) => (Array.isArray(c.links) ? c.links : []);
 const leaseOK = (c) => !!c.assignee && Date.parse(c.assignee.leaseUntil) > Date.now();
 const isDecision = (c) => labels(c).includes("decision");
 const label = (c) => (c.source && c.source.includes("#") ? "#" + c.source.split("#")[1] : c.id);
@@ -229,12 +235,19 @@ function cardHTML(c) {
   const note = a && a.state !== "needs-you" && (c.column === "review" || (c.column === "doing" && leaseOK(c))) ? liveNote(c) : null;
   const top = `<div class="bd-card-top">${s ? stateHTML(s) : chipsHTML(c)}<span class="bd-card-meta"><span class="bd-id">${esc(label(c))}</span>${priHTML(c)}</span></div>`;
   let foot = "";
+  const counts = countsHTML(c);
   if (a) {
     const ms = Date.parse(c.assignee.leaseUntil) - Date.now();
     const time = c.column === "doing" && ms > 0 && !failed ? `<span class="bd-lease" title="${esc(a.name)} holds this card for ${rel(ms)} more">${ringHTML(c)}${rel(ms)} left</span>` : "";
-    foot = `<div class="bd-card-foot">${whoHTML(a)}${time}</div>`;
-  }
+    foot = `<div class="bd-card-foot">${whoHTML(a)}<span class="bd-foot-end">${counts}${time}</span></div>`;
+  } else if (counts) foot = `<div class="bd-card-foot is-counts">${counts}</div>`;
   return `<div class="bd-card ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}">${top}<h3 class="bd-card-title">${esc(c.title)}</h3>${note ? `<p class="bd-card-live">${esc(note)}</p>` : ""}${foot}</div>`;
+}
+// What the card holds, as counts: a count that is zero is absent (plan
+// board-cards, "the card, after"). Links now; files and steps join later.
+function countsHTML(c) {
+  const n = linksOf(c).length;
+  return n ? `<span class="bd-count" title="${n} ${n === 1 ? "link" : "links"}">${icon("link")}${n}<span class="bd-sr"> ${n === 1 ? "link" : "links"}</span></span>` : "";
 }
 function doneHow(c) {
   const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ") || x.event === "closed upstream");
@@ -449,6 +462,8 @@ function say(e) {
   if (e.startsWith("renewed for ")) return "kept it for " + e.slice(12).replace(/m$/, " min more");
   if (e.startsWith("dispatch: filed")) return "asked for your OK to start an agent";
   if (e.startsWith("dispatch: launched")) return "started an agent";
+  if (e.startsWith("linked ")) return "linked " + e.replace(/^linked \w+: /, "");
+  if (e.startsWith("unlinked ")) return "removed the link " + e.replace(/^unlinked \w+: /, "");
   const m = e.match(/^moved to (\w+)(?:: (.*))?$/s);
   if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2]})` : ""}`;
   return e;
@@ -475,7 +490,24 @@ function drawerHTML() {
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
   const src = url ? `<a class="bd-d-src" href="${esc(url)}">${GH}<span>${srcText}</span>${icon("out")}</a>` : `<span class="bd-d-src">${c.source ? GH : ""}<span>${srcText}</span></span>`;
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
-  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div><div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div>${linksHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+}
+// The card's links: an artifact opens in its viewer (door P), an address in
+// the browser, a branch and a merge are named. The section is absent while
+// the card has none.
+const LINK_ICON = { artifact: "doc", url: "out", branch: "branch", merge: "commit" };
+function linkMain(l) {
+  const glyph = icon(LINK_ICON[l.kind] || "link");
+  const title = esc(l.title || l.ref);
+  if (l.kind === "artifact" && places) return `<button class="bd-lk-main" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${glyph}<span class="bd-lk-title">${title}</span></button>`;
+  if (l.kind === "url") return `<a class="bd-lk-main" href="${esc(l.ref)}" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">${title}</span></a>`;
+  return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title ${l.kind === "artifact" ? "" : "is-code"}">${title}</span></span>`;
+}
+function linksHTML(c) {
+  const list = linksOf(c);
+  if (!list.length) return "";
+  const rows = list.map((l, i) => `<li class="bd-lk">${linkMain(l)}<span class="bd-lk-meta">${esc(whoSaid(l.by))}${l.at ? ` · ${since(l.at)}` : ""}</span>${failed ? "" : `<button class="bd-btn is-icon is-quiet bd-lk-x" type="button" data-act="unlink" data-i="${i}" aria-label="Remove link ${esc(l.title || l.ref)}">${icon("x")}</button>`}</li>`).join("");
+  return `<div class="bd-d-sec"><p class="bd-d-label">Links</p><ul class="bd-links">${rows}</ul></div>`;
 }
 // The open board's settings, in the side panel the card details use: the
 // board stays in view while the person decides. The GitHub credentials are
@@ -650,6 +682,16 @@ async function moveCard(id, to, reason) {
   toast(over ? `Moved to Doing. Agents are at their limit of ${wip()}.` : `Moved to ${stageName(to)}`, undo);
   await refresh(true);
 }
+// A removed link leaves at once; Undo puts it back.
+async function unlink(id, i) {
+  const c = byId(id), l = c ? linksOf(c)[i] : null;
+  if (!l) return;
+  c.links = linksOf(c).filter((_, k) => k !== i); render();
+  try { await call("/unlink", { board: S.boardId, card: id, kind: l.kind, ref: l.ref }); }
+  catch (e) { c.links = [...linksOf(c).slice(0, i), l, ...linksOf(c).slice(i)]; toast(e.message); render(); return; }
+  toast("Link removed", { id, link: l });
+  await refresh(true);
+}
 async function write(path, body, done) {
   try { await call(path, body); }
   catch (e) { toast(e.message); render(); return false; }
@@ -777,6 +819,8 @@ function act(name, el) {
     case "retry": refresh(true); break;
     // Door P. The call is made inside the click, which is what the host checks.
     case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
+    case "artifact": if (places && places.artifact) go(places.artifact(el.dataset.ref)); else toast("Open it in Artifacts."); break;
+    case "unlink": unlink(S.open, Number(el.dataset.i)); break;
     case "inbox": { const c = byId(id), h = c ? [...history(c)].reverse().find((x) => String(x.event).startsWith("dispatch: filed")) : null; go(places.inbox(h && h.inbox ? h.inbox : undefined)); break; }
     case "adopt": chooseWorkspace("/adopt", (name) => "Cards moved to " + name, true); break;
     case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false); break;
@@ -786,7 +830,12 @@ function act(name, el) {
     case "set-close": closeSettings(); break;
     case "set-save": saveSettings(); break;
     case "moved-ok": S.movedSeen = D && D.settingsMoved ? D.settingsMoved.at : null; if (pageState && S.movedSeen) pageState.set("moved-seen", S.movedSeen).catch(() => {}); render(); break;
-    case "undo": { const u = S.toast && S.toast.undo; S.toast = null; if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); } break; }
+    case "undo": {
+      const u = S.toast && S.toast.undo; S.toast = null;
+      if (u && u.link) { const c = byId(u.id); if (c) c.links = [...linksOf(c), u.link]; render(); write("/link", { board: S.boardId, card: u.id, kind: u.link.kind, ref: u.link.ref, title: u.link.title }); break; }
+      if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); }
+      break;
+    }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;
     case "merge": case "decide": { const r = el.getBoundingClientRect(), p = at(r.right, r.bottom); askDone(id, p.x - 300, p.y + 6); break; }
     case "ask-ok": commitAsk(); break;

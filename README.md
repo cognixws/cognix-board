@@ -9,11 +9,11 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 22, 0.10.0): `board` capability (7 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `picode-extension.json` | Manifest (apiVersion 23, 0.11.0): `board` capability (8 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
 | `execute.mjs` | The executor: hands each of the 7 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
-| `tools.mjs` | The 7 tools, run by the process on the store |
+| `tools.mjs` | The 8 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
-| `storage/migrations/001_board.sql` | The schema the host's installer applies: boards, cards, card_events, meta, legacy_import |
+| `storage/migrations/` | The schema the host's installer applies: `001_board.sql` (boards, cards, card_events, meta, legacy_import), `002_links.sql` (a card's links) |
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
 | `process.mjs` | Sync tick (each board its own repository); `/status`, and the live page's `GET /board` (the store, each board's settings and GitHub sync, the agents the cards name) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`, `/settings`, `/sync-board`) through the shared rules; `GET /templates` for the settings panel; GitHub wired, Linear/Jira next |
@@ -67,6 +67,21 @@ compares, and keeps it as `boards.json.migrated`; the decision table is in
 `docs/plans/board-cards.md` (C0) and `store.mjs`. Every activity row now has
 a kind (created, claimed, moved, note, dispatch…) beside its text. It needs
 Node.js 22.13 or newer (`node:sqlite`); COGNIX[WS] installs 24.
+
+## Links on a card (0.11.0)
+
+An agent links what the work produced with `link`: an artifact it
+published (by id), a branch, a merge's commit, a web address. Any agent may
+add a link, whoever controls the board, as any agent may write a note; the
+agent that added a link, a controller or the person removes it. An
+artifact is read through the Host API first (`artifacts:read`): one the
+Board cannot read (missing, or in a workspace the Board is off in) or one
+that is archived is refused, and the link keeps the artifact's own title.
+The card's face counts its links; the open card lists them, and a click
+opens an artifact in its viewer (door P, `artifact`), an address in the
+browser. The person removes a link from the card, with Undo. Fifty links
+at most per card. The decision table is in `docs/plans/board-cards.md`
+(C1) and `links.test.mjs`.
 
 ## GitHub provider
 

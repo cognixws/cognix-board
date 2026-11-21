@@ -18,7 +18,10 @@ another human, marked on every card you read.
 4. Work, and `comment` at each milestone. The page shows your latest note
    on the card, so write what is true now in one line.
 5. Ready to land: `move` to `review` and `comment` the branch and what to
-   check. Whoever merges moves it on.
+   check. `link` the branch (`kind: branch`) and anything you published
+   for the person to look at: a report, a screenshot, a study
+   (`kind: artifact` with the artifact's id). The person opens a link
+   from the card. Whoever merges moves it on.
 6. Blocked: `move` to `blocked` with the reason. Do not sit idle without
    moving the card.
 7. Done: `move` to `done` with `reason: merge <revision>`. Only an
@@ -36,7 +39,8 @@ the loop above becomes:
 1. `list` or `next` to read the cards. Your task has a card; a controller
    made it.
 2. Work, and `comment` on that card at each milestone, as above. The note
-   is how the controller and the person follow you.
+   is how the controller and the person follow you. `link` what you
+   produce, as anyone may: a link is a note, not a move.
 3. Ready to land, blocked, or in need of the person's decision: say so in
    a `comment` (the branch and what to check, the reason, the question and
    your recommendation), and tell a controller. A controller or the person
