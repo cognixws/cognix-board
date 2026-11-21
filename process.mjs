@@ -16,7 +16,7 @@ import {
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
-import { runTool } from "./tools.mjs";
+import { runTool, artifactToRead } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
@@ -186,6 +186,21 @@ export function tidyBoards(store, on, now = new Date().toISOString()) {
   return changed;
 }
 
+// One artifact a link names (artifacts:read): its title and whether it is
+// archived, or null when the host answers that the Board cannot read it
+// (no such artifact, or a workspace the Board is off in). The host away
+// throws: the call then says the artifact could not be checked.
+export async function hostArtifact(id) {
+  if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) throw new Error("COGNIX[WS] could not be asked about that artifact");
+  try {
+    const out = await hostCall("/api/ext/v1/artifacts/" + encodeURIComponent(id));
+    return { title: out.artifact?.title || id, archived: !!out.artifact?.archivedAt };
+  } catch (e) {
+    if (/answered (404|403)/.test(e.message)) return null;
+    throw new Error("COGNIX[WS] could not be asked about that artifact");
+  }
+}
+
 // The agent templates a ready card can launch (board:read), for the
 // settings' picker; null when the host did not answer.
 async function hostTemplates() {
@@ -325,7 +340,7 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, token: deps.token ?? (() => hasToken) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, token: deps.token ?? (() => hasToken) };
   const handle = route(dirs);
   // The store throws when its database cannot be read (load never answers
   // an empty board for one it could not read): the caller gets the reason.
@@ -348,8 +363,13 @@ function route(dirs) {
       const broken = dirs.storeError();
       if (broken) { json(res, 200, { content: [{ type: "text", text: broken }], isError: true }); return; }
       try {
+        // A link to an artifact names one the Board can read: asked first,
+        // since the tools themselves are synchronous.
+        const want = artifactToRead(call);
+        const found = want ? await dirs.artifact(want).catch(() => ({ unknown: true })) : null;
+        if (found?.unknown) { json(res, 200, { content: [{ type: "text", text: `The Board could not check artifact ${want} with COGNIX[WS] just now, so nothing was linked. Try again in a moment.` }], isError: true }); return; }
         const store = load(dirs.dataDir);
-        const { result, write } = runTool(store, call);
+        const { result, write } = runTool(store, call, undefined, found);
         if (write) save(dirs.dataDir, store);
         json(res, 200, result);
       } catch (e) {
@@ -386,7 +406,7 @@ function route(dirs) {
       json(res, 200, { templates: await dirs.templates() });
       return;
     }
-    const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release" };
+    const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release", "/unlink": "link", "/link": "link" };
     if (req.method === "POST" && writes[url.pathname]) {
       if (dirs.secret && req.headers["x-picode-proxy-secret"] !== dirs.secret) {
         json(res, 403, { error: "Writes go through PiCode's page relay." });
@@ -398,6 +418,17 @@ function route(dirs) {
       if (url.pathname === "/comment" && (!args.card || !args.text)) { json(res, 400, { error: "A note needs its card and text." }); return; }
       if (url.pathname === "/move" && !args.card) { json(res, 400, { error: "Move needs its card." }); return; }
       if (url.pathname === "/card" && !args.title) { json(res, 400, { error: "Give the card a title." }); return; }
+      if (url.pathname === "/unlink" || url.pathname === "/link") {
+        if (!args.card || !args.kind || !args.ref) { json(res, 400, { error: "Say which link." }); return; }
+        args.remove = url.pathname === "/unlink";
+      }
+      // The person's link (Undo of a removal) names an artifact the Board
+      // reads first, as an agent's does.
+      let found = null;
+      if (url.pathname === "/link" && args.kind === "artifact") {
+        found = await dirs.artifact(String(args.ref)).catch(() => ({ unknown: true }));
+        if (found?.unknown) { json(res, 400, { error: "The Board could not check that artifact just now. Try again in a moment." }); return; }
+      }
       try {
         const now = new Date().toISOString();
         const store = load(dirs.dataDir);
@@ -408,7 +439,7 @@ function route(dirs) {
         }
         const out = writes[url.pathname] === "create"
           ? ops.create(store, args, { agent: "owner (page)", person: true, now })
-          : { card: ops[writes[url.pathname]](store, args, { agent: "owner (page)", person: true, now }) };
+          : { card: ops[writes[url.pathname]](store, args, { agent: "owner (page)", person: true, now }, found) };
         if (!out.duplicate) save(dirs.dataDir, store);
         json(res, 200, { ok: true, card: summary(out.card), duplicate: !!out.duplicate });
       } catch (e) {

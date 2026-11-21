@@ -10,7 +10,8 @@
 // backup carried. migrateLegacy() moves it in once and renames it
 // boards.json.migrated; the decision table is in docs/plans/board-cards.md
 // (C0) and each row is a test in store.test.mjs.
-import { existsSync, readFileSync, renameSync, mkdirSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, renameSync, mkdirSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 
@@ -27,7 +28,7 @@ try {
 
 export const DB_NAME = "data.db";
 export const LEGACY_NAME = "boards.json";
-const SCHEMA = new URL("./storage/migrations/001_board.sql", import.meta.url);
+const MIGRATIONS = new URL("./storage/migrations/", import.meta.url);
 
 // The database of a data folder: the host's PICODE_EXT_DB when it names the
 // one in this folder, else <dataDir>/data.db (the same file; tests and a run
@@ -48,12 +49,32 @@ export function openDb(dataDir) {
   // host stopped would block every restore. A journal exists only while a
   // transaction runs.
   db.exec("PRAGMA busy_timeout = 5000; PRAGMA journal_mode = DELETE; PRAGMA foreign_keys = ON;");
-  // The host applies the migrations on install; a database it never saw
-  // (tests, a run outside COGNIX[WS]) gets the same schema here.
-  const has = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'boards'").get();
-  if (!has) db.exec(readFileSync(SCHEMA, "utf8"));
+  migrate(db);
   conns.set(path, db);
   return db;
+}
+
+// The host applies the package's migrations on install and update, and
+// records each in _picode_migrations (internal/extensions/storage.go). A
+// database it never saw (tests, a run outside COGNIX[WS]) gets the same
+// files here, recorded in the same table, so the host later finds them
+// applied and runs none twice. One the host migrated has nothing pending.
+function migrate(db) {
+  db.exec("CREATE TABLE IF NOT EXISTS _picode_migrations (version INTEGER PRIMARY KEY, name TEXT NOT NULL, applied_at TEXT NOT NULL)");
+  let cur = db.prepare("SELECT COALESCE(MAX(version), 0) AS v FROM _picode_migrations").get().v;
+  // A database 0.10.0 made by itself before this table: its schema is 001.
+  if (!cur && db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'boards'").get()) {
+    db.prepare("INSERT INTO _picode_migrations (version, name, applied_at) VALUES (1, '001_board.sql', ?)").run(new Date().toISOString());
+    cur = 1;
+  }
+  const dir = fileURLToPath(MIGRATIONS);
+  const files = readdirSync(dir).map((f) => [Number(/^(\d+)_[\w-]+\.sql$/.exec(f)?.[1]), f]).filter(([v]) => v > cur).sort((a, b) => a[0] - b[0]);
+  for (const [v, f] of files) {
+    tx(db, () => {
+      db.exec(readFileSync(join(dir, f), "utf8"));
+      db.prepare("INSERT INTO _picode_migrations (version, name, applied_at) VALUES (?, ?, ?)").run(v, f, new Date().toISOString());
+    });
+  }
 }
 
 // Closes every connection this process opened (tests, before removing a folder).
@@ -78,6 +99,8 @@ export function kindOf(event) {
   if (e.startsWith("dispatch:")) return "dispatch";
   if (e === "closed upstream" || e === "reopened upstream") return "upstream";
   if (e.startsWith("renumbered from ")) return "renumbered";
+  if (e.startsWith("linked ")) return "link";
+  if (e.startsWith("unlinked ")) return "unlink";
   return "event";
 }
 
@@ -86,7 +109,7 @@ export function kindOf(event) {
 // else, and any field the table does not name, goes to extra as JSON, so a
 // store read back equals the store written.
 const BOARD = [["id", "id", "text"], ["name", "name", "text"], ["workspace", "workspace", "text"], ["seq", "seq", "int"], ["settings", "settings", "json"], ["sync", "sync", "json"]];
-const CARD = [["id", "id", "text"], ["title", "title", "text"], ["body", "body", "text"], ["source", "source", "text"], ["labels", "labels", "json"], ["priority", "priority", "text"], ["column", "col", "text"], ["assignee", "assignee", "json"], ["blockedBy", "blocked_by", "json"], ["updatedAt", "updated_at", "text"]];
+const CARD = [["id", "id", "text"], ["title", "title", "text"], ["body", "body", "text"], ["source", "source", "text"], ["labels", "labels", "json"], ["priority", "priority", "text"], ["column", "col", "text"], ["assignee", "assignee", "json"], ["blockedBy", "blocked_by", "json"], ["updatedAt", "updated_at", "text"], ["links", "links", "json"]];
 const EVENT = [["at", "at", "text"], ["by", "by", "text"], ["event", "text", "text"]];
 
 function encode(obj, fields, skip = []) {
@@ -154,8 +177,8 @@ function write(db, store, current) {
   const boards = store.boards ?? {};
   const upBoard = db.prepare(`INSERT INTO boards (key, id, name, workspace, seq, settings, sync, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET id = excluded.id, name = excluded.name, workspace = excluded.workspace, seq = excluded.seq, settings = excluded.settings, sync = excluded.sync, extra = excluded.extra`);
-  const upCard = db.prepare(`INSERT INTO cards (board, key, id, title, body, source, labels, priority, col, assignee, blocked_by, updated_at, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(board, key) DO UPDATE SET id = excluded.id, title = excluded.title, body = excluded.body, source = excluded.source, labels = excluded.labels, priority = excluded.priority, col = excluded.col, assignee = excluded.assignee, blocked_by = excluded.blocked_by, updated_at = excluded.updated_at, extra = excluded.extra`);
+  const upCard = db.prepare(`INSERT INTO cards (board, key, id, title, body, source, labels, priority, col, assignee, blocked_by, updated_at, links, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(board, key) DO UPDATE SET id = excluded.id, title = excluded.title, body = excluded.body, source = excluded.source, labels = excluded.labels, priority = excluded.priority, col = excluded.col, assignee = excluded.assignee, blocked_by = excluded.blocked_by, updated_at = excluded.updated_at, links = excluded.links, extra = excluded.extra`);
   const delEvents = db.prepare("DELETE FROM card_events WHERE board = ? AND card = ?");
   const addEvent = db.prepare("INSERT INTO card_events (board, card, n, at, by, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const delCard = db.prepare("DELETE FROM cards WHERE board = ? AND key = ?");
@@ -177,7 +200,7 @@ function write(db, store, current) {
     for (const [ck, card] of Object.entries(cards)) {
       if (old?.cards?.[ck] && cardSig(old.cards[ck]) === cardSig(card)) continue;
       const { cols, extra } = encode(card, CARD, ["history"]);
-      upCard.run(key, ck, cols.id, cols.title, cols.body, cols.source, cols.labels, cols.priority, cols.col, cols.assignee, cols.blocked_by, cols.updated_at, extra);
+      upCard.run(key, ck, cols.id, cols.title, cols.body, cols.source, cols.labels, cols.priority, cols.col, cols.assignee, cols.blocked_by, cols.updated_at, cols.links, extra);
       delEvents.run(key, ck);
       (card.history ?? []).forEach((h, n) => {
         const e = eventRow(h ?? {});

@@ -14,9 +14,15 @@ function cardText(card) {
   return `${card.id} [${card.column}] ${card.title} (${card.priority}; ${who}; ${blocked})`;
 }
 
-export const TOOL_NAMES = ["list", "next", "claim", "release", "move", "comment", "create"];
+export const TOOL_NAMES = ["list", "next", "claim", "release", "move", "comment", "create", "link"];
 
-export function runTool(store, req, now = new Date().toISOString()) {
+// The artifact a link call names, when it names one: the process reads it
+// through the Host API before the call runs (the tools are synchronous).
+export const artifactToRead = (req) => (req?.tool === "link" && req.arguments?.kind === "artifact" && !req.arguments?.remove ? String(req.arguments?.ref ?? "").trim() : "");
+
+// `found` is that artifact as the process read it ({ title, archived }),
+// or null when the Board cannot read it.
+export function runTool(store, req, now = new Date().toISOString(), found = null) {
   if (req?.protocol !== "picode-tools/1" || req.capability !== "board") return { result: fail("Unknown capability."), write: false };
   const args = req.arguments ?? {};
   // The board is the one of the workspace the call comes from, unless the
@@ -56,6 +62,11 @@ export function runTool(store, req, now = new Date().toISOString()) {
     comment() {
       const card = ops.comment(store, args, who);
       return [ok(`Noted on ${card.id}.`, { card: summary(card) })];
+    },
+    link() {
+      const card = ops.link(store, args, who, found);
+      const n = card.links?.length ?? 0;
+      return [ok(args.remove ? `Removed the link from ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.` : `Linked to ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.`, { card: summary(card) })];
     },
     create() {
       const { card, duplicate } = ops.create(store, args, who);

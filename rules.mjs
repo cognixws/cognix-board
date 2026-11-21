@@ -242,6 +242,7 @@ export function summary(card) {
     priority: card.priority, labels: card.labels, source: card.source,
     assignee: card.assignee ? card.assignee.agent : null,
     blockedBy: card.blockedBy, updatedAt: card.updatedAt,
+    links: linksOf(card).map(({ kind, ref, title }) => ({ kind, ref, title })),
   };
 }
 
@@ -251,6 +252,34 @@ function requireCard(store, args, who) {
   if (!card) throw new Error(`Unknown card ${args.card}.`);
   return { board, card };
 }
+
+// Links on a card (0.11.0, plan board-cards C1): what the work produced.
+// An artifact by its id (the process reads its title through the Host API
+// first and refuses one the Board cannot read), a branch, a merge's
+// revision, a web address. Any agent may add one, as any agent may write a
+// note; a link is removed by the person, by an agent that controls the
+// board, or by the agent that added it.
+export const LINK_KINDS = ["artifact", "branch", "merge", "url"];
+export const LINKS_MAX = 50;
+const LINK_REF = {
+  artifact: /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/,
+  branch: /^(?!\/|.*\.\.|.*\/\/|.*\/$|.*\.lock$)[A-Za-z0-9._\/-]{1,200}$/,
+  merge: /^[0-9a-f]{7,40}$/i,
+};
+const KIND_WORD = { artifact: "an artifact id", branch: "a branch name", merge: "a commit (7 to 40 hex characters)", url: "an http or https address" };
+export function linkRef(kind, ref) {
+  const r = String(ref ?? "").trim();
+  if (!LINK_KINDS.includes(kind)) throw new Error(`A link is one of ${LINK_KINDS.join(", ")}.`);
+  if (kind === "url") {
+    let u;
+    try { u = new URL(r); } catch { u = null; }
+    if (!u || !["http:", "https:"].includes(u.protocol) || r.length > 2000) throw new Error(`That is not ${KIND_WORD.url}.`);
+    return u.href;
+  }
+  if (!LINK_REF[kind].test(r)) throw new Error(`That is not ${KIND_WORD[kind]}.`);
+  return kind === "merge" ? r.toLowerCase() : r;
+}
+export const linksOf = (card) => (Array.isArray(card?.links) ? card.links : []);
 
 export const ops = {
   list(store, args, who) {
@@ -337,6 +366,45 @@ export const ops = {
     const { card } = requireCard(store, args, who);
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "note", event: `note: ${args.text}` });
+    return card;
+  },
+
+  // Adds a link, or with remove takes one away. `found` is what the
+  // process read about an artifact ({ title, archived }); null when it is
+  // not one the Board can read.
+  link(store, args, who, found) {
+    const { agent, now } = who;
+    const { board, card } = requireCard(store, args, who);
+    const kind = String(args.kind ?? "");
+    const ref = linkRef(kind, args.ref);
+    const links = linksOf(card);
+    const at = links.findIndex((l) => l.kind === kind && l.ref === ref);
+    if (args.remove) {
+      if (at < 0) throw new Error(`${card.id} has no such link.`);
+      const controllers = controllersOf(board, who);
+      if (!who?.person && controllers.length && !controllers.includes(agent) && links[at].by !== agent) {
+        throw new Error(`Only the agent that added this link, ${named(controllers)} or the person can remove it.`);
+      }
+      const [gone] = links.splice(at, 1);
+      card.links = links;
+      card.updatedAt = now;
+      card.history.push({ at: now, by: agent, kind: "unlink", event: `unlinked ${kind}: ${gone.title || ref}`, link: kind, ref });
+      return card;
+    }
+    let title = String(args.title ?? "").trim().slice(0, 200);
+    if (kind === "artifact") {
+      if (!found) throw new Error(`There is no artifact ${ref} the Board can read. It may not exist, or it belongs to a workspace the Board is off in.`);
+      if (found.archived) throw new Error(`Artifact ${ref} is archived. Restore it in Artifacts before you link it.`);
+      title = String(found.title || ref).slice(0, 200);
+    }
+    if (at < 0 && links.length >= LINKS_MAX) throw new Error(`${card.id} already has ${LINKS_MAX} links. Remove one first.`);
+    // A merge reads by its short commit, as git prints it.
+    const link = { kind, ref, title: title || (kind === "merge" ? ref.slice(0, 12) : ref), by: agent, at: now };
+    if (at >= 0) links[at] = { ...links[at], title: link.title };
+    else links.push(link);
+    card.links = links;
+    card.updatedAt = now;
+    card.history.push({ at: now, by: agent, kind: "link", event: `linked ${kind}: ${link.title}`, link: kind, ref });
     return card;
   },
 
