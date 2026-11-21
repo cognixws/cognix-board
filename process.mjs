@@ -6,7 +6,8 @@
 // store healthy and answers /status and /board.
 import { createServer, request as httpRequest } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { readFileSync } from "node:fs";
+import { readFileSync, writeFileSync, renameSync, unlinkSync } from "node:fs";
+import { randomBytes } from "node:crypto";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import {
@@ -14,15 +15,55 @@ import {
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS } from "./rules.mjs";
+import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
+import { runTool } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
 const SYNC_EVERY_MS = 5 * 60 * 1000;
 
+// The store is ready once the one-time move from boards.json is done (or
+// was never needed). Until then every read and write answers `storeError`,
+// and no tick touches the database: a board the ticks made in an empty
+// database would stand in the way of the cards still in the file.
+let storeError = sqliteMissing || "The Board is opening its cards. Try again in a moment.";
+let legacy = null;
+export const storeProblem = () => storeError;
+export function openStore(dir = dataDir, deps = {}) {
+  if (sqliteMissing) { storeError = sqliteMissing; return null; }
+  try {
+    legacy = migrateLegacy(dir, deps);
+    storeError = "";
+    if (legacy.outcome === "imported") console.log(`board: moved ${legacy.cards} cards on ${legacy.boards} boards (${legacy.events} activity rows) from boards.json into ${dbPath(dir)}; the file is kept as boards.json.migrated`);
+    if (legacy.outcome === "unreadable") console.log(`board: boards.json could not be read (${legacy.note}); kept as boards.json.unreadable, nothing imported`);
+  } catch (e) {
+    storeError = `The Board could not move its cards into its database: ${e.message} Nothing was lost; boards.json is untouched, and the Board tries again when it restarts.`;
+    console.log(`board: ${storeError}`);
+  }
+  return legacy;
+}
+
 // The proxy secret the daemon adds on the page's relayed calls. Writes
 // require it, so a random local program cannot mutate the board through
 // this port; reads stay open like /status (loopback only anyway).
 const proxySecret = process.env.PICODE_EXT_PROXY_SECRET ?? "";
+
+// The door the tool executor uses (0.10.0): this process's port and a key
+// made at each start, in <data>/process.json, readable by this account
+// only. The executor is a one-shot program the host starts per call and
+// knows only the data folder; the database has one writer, this process.
+const toolKey = randomBytes(24).toString("hex");
+const doorFile = () => join(dataDir, "process.json");
+function publishDoor(listening) {
+  const tmp = doorFile() + ".tmp-" + process.pid;
+  writeFileSync(tmp, JSON.stringify({ port: listening, key: toolKey, pid: process.pid }), { mode: 0o600 });
+  renameSync(tmp, doorFile());
+  const shut = () => {
+    try { if (JSON.parse(readFileSync(doorFile(), "utf8")).pid === process.pid) unlinkSync(doorFile()); } catch { /* gone already */ }
+  };
+  process.on("exit", () => { shut(); closeAll(); });
+  for (const sig of ["SIGTERM", "SIGINT"]) process.on(sig, () => process.exit(0));
+}
 
 // lastError is the process's own trouble (the settings unreadable); each
 // board's GitHub sync keeps its own state in the store (board.sync).
@@ -198,6 +239,7 @@ export function githubView(board, st = status, token = hasToken) {
 let rateBackoffUntil = 0;
 
 async function syncTick() {
+  if (storeError) { openStore(); if (storeError) return status; }
   const on = await hostWorkspaces();
   const first = load(dataDir);
   tidyBoards(first, on);
@@ -283,16 +325,49 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, token: deps.token ?? (() => hasToken) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, token: deps.token ?? (() => hasToken) };
+  const handle = route(dirs);
+  // The store throws when its database cannot be read (load never answers
+  // an empty board for one it could not read): the caller gets the reason.
+  return async (req, res) => {
+    try { await handle(req, res); }
+    catch (e) { if (!res.headersSent) json(res, 500, { error: `The Board could not read its cards: ${e.message}` }); }
+  };
+}
+
+function route(dirs) {
   return async (req, res) => {
     const url = new URL(req.url, "http://localhost");
+    // A tool call the executor hands over (0.10.0): only it knows the key,
+    // from process.json; the page relay's secret does not open this door.
+    if (req.method === "POST" && url.pathname === "/tool") {
+      if (!dirs.toolKey || req.headers["x-board-tool-key"] !== dirs.toolKey) { json(res, 403, { error: "Tool calls come from the Board's executor." }); return; }
+      let call;
+      try { call = JSON.parse(await readBody(req) || "{}"); }
+      catch { json(res, 400, { error: "Bad JSON body." }); return; }
+      const broken = dirs.storeError();
+      if (broken) { json(res, 200, { content: [{ type: "text", text: broken }], isError: true }); return; }
+      try {
+        const store = load(dirs.dataDir);
+        const { result, write } = runTool(store, call);
+        if (write) save(dirs.dataDir, store);
+        json(res, 200, result);
+      } catch (e) {
+        json(res, 200, { content: [{ type: "text", text: `The Board could not read or write its cards: ${e.message}` }], isError: true });
+      }
+      return;
+    }
     if (req.method === "GET" && url.pathname === "/status") {
+      if (dirs.storeError()) { json(res, 200, { id: process.env.PICODE_EXT_ID ?? "board", storeError: dirs.storeError(), legacy, ...status, hostTLS }); return; }
       const store = load(dirs.dataDir);
       const boards = Object.values(store.boards ?? {});
       const cards = boards.reduce((n, b) => n + Object.keys(b.cards ?? {}).length, 0);
-      json(res, 200, { id: process.env.PICODE_EXT_ID ?? "board", boards: boards.length, cards, ...status, hostTLS });
+      json(res, 200, { id: process.env.PICODE_EXT_ID ?? "board", boards: boards.length, cards, legacy, ...status, hostTLS });
       return;
     }
+    // Nothing else is served until the store is ready: the page shows that
+    // it could not read the board, never an empty one.
+    if (url.pathname !== "/sync" && dirs.storeError()) { json(res, 503, { error: dirs.storeError() }); return; }
     if (req.method === "GET" && url.pathname === "/board") {
       const store = load(dirs.dataDir);
       json(res, 200, {
@@ -396,6 +471,7 @@ const DISPATCH_EVERY_MS = 60 * 1000;
 // cards never applies to it.
 export async function dispatchPass(deps = {}) {
   const dir = deps.dataDir ?? dataDir, call = deps.call ?? hostCall;
+  if (!deps.dataDir && storeError) return;
   const store = load(dir);
   // Each board names its own template; a board with no template
   // dispatches nothing. Whether a launch asks first is the install's
@@ -433,7 +509,7 @@ export async function dispatchPass(deps = {}) {
     const target = fresh.boards?.[board.id]?.cards?.[card.id];
     if (!target) continue;
     // The Inbox item is kept with the mark, so the page can open that very request.
-    target.history.push({ at: new Date().toISOString(), by, event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval", ...(st !== "launched" && out.inbox ? { inbox: String(out.inbox) } : {}) });
+    target.history.push({ at: new Date().toISOString(), by, kind: "dispatch", event: st === "launched" ? `dispatch: launched ${agent}` : "dispatch: filed for approval", ...(st !== "launched" && out.inbox ? { inbox: String(out.inbox) } : {}) });
     save(dir, fresh);
   }
 }
@@ -443,6 +519,7 @@ let lastDispatchError = "";
 // Between syncs, once a minute: a workspace the Board was just switched on
 // in gets its name on its board, and the old board its workspace.
 async function tidyTick() {
+  if (storeError) return;
   const on = await hostWorkspaces();
   if (!on) return;
   const store = load(dataDir);
@@ -461,10 +538,12 @@ function dispatchTick() {
 
 const isMain = process.argv[1] && new URL(import.meta.url).pathname === process.argv[1];
 if (isMain || !process.argv[1]) {
+  openStore();
   const server = createServer(createHandler());
   server.listen(port, "127.0.0.1", () => {
+    publishDoor(server.address().port);
     syncTick().then((s) => {
-      console.log(`board: store at ${join(dataDir, "boards.json")}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host: ${process.env.PICODE_URL?.startsWith("http:") ? "http" : hostTLS.verified ? `tls verified (${hostTLS.how})` : "tls unverified"}`);
+      console.log(`board: store at ${dbPath(dataDir)}${storeError ? " (not ready)" : ""}; providers: ${s.providers.map((p) => p.id).join(", ") || "none configured"}${s.lastError ? `; last error: ${s.lastError}` : ""}; host: ${process.env.PICODE_URL?.startsWith("http:") ? "http" : hostTLS.verified ? `tls verified (${hostTLS.how})` : "tls unverified"}`);
     });
   });
 

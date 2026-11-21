@@ -12,7 +12,7 @@
     "agents:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "apiVersion": 22,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
@@ -37,6 +37,9 @@
       "description": "Off means a card entering Ready on any board files an Inbox approval instead of launching an agent. Applies to every board."
     }
   ],
+  "storage": {
+    "migrations": "storage/migrations"
+  },
   "agent": {
     "executor": {
       "protocol": "picode-tools/1",
@@ -253,6 +256,7 @@
   "process": {
     "command": "node",
     "args": [
+      "--disable-warning=ExperimentalWarning",
       "${extensionDir}/process.mjs"
     ]
   },

@@ -9,8 +9,11 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 22): `board` capability (7 tools), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
-| `execute.mjs` | The 7 tools over `boards.json` in the extension data dir, written atomically |
+| `picode-extension.json` | Manifest (apiVersion 22, 0.10.0): `board` capability (7 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `execute.mjs` | The executor: hands each of the 7 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
+| `tools.mjs` | The 7 tools, run by the process on the store |
+| `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
+| `storage/migrations/001_board.sql` | The schema the host's installer applies: boards, cards, card_events, meta, legacy_import |
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, decision cards (`node --test rules.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
 | `process.mjs` | Sync tick (each board its own repository); `/status`, and the live page's `GET /board` (the store, each board's settings and GitHub sync, the agents the cards name) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`, `/settings`, `/sync-board`) through the shared rules; `GET /templates` for the settings panel; GitHub wired, Linear/Jira next |
@@ -19,7 +22,7 @@ commitment.
 
 ## Each board's settings (0.9.0)
 
-A board keeps its own settings in `boards.json` (`board.settings`), set on
+A board keeps its own settings in its row of the database (`board.settings`), set on
 the Board page with the gear beside the title (or the GitHub chip):
 
 | Setting | Default | What it does on that board |
@@ -48,6 +51,22 @@ the move is done, `create`, `claim`, `move` and `release` answer that
 Board is moving its settings; `list`, `next` and `comment` work. The page
 says once that each board has its own settings now. The decision tables
 are in `docs/plans/board-extension.md` (S6).
+
+## Where the cards live (0.10.0)
+
+In the extension's own database, `data.db` in its data folder, which
+COGNIX[WS] migrates and carries in every backup (ADR-0230 item 8). Only the
+process writes it: the executor, a program the host starts for each tool
+call, hands the call to the process through `process.json` (port and a key
+made at each start, readable by this account only). With the process
+stopped, a tool call says the Board isn't running and changes nothing.
+
+Up to 0.9.0 the store was `boards.json`, which no backup carried. At its
+first start 0.10.0 moves that file in, in one transaction it reads back and
+compares, and keeps it as `boards.json.migrated`; the decision table is in
+`docs/plans/board-cards.md` (C0) and `store.mjs`. Every activity row now has
+a kind (created, claimed, moved, note, dispatch…) beside its text. It needs
+Node.js 22.13 or newer (`node:sqlite`); COGNIX[WS] installs 24.
 
 ## GitHub provider
 
