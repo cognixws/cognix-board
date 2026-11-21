@@ -19,6 +19,11 @@
 //   any agent              empty         remove                        removed
 //   the person (page)      not empty     remove                        removed
 //   any                    any           remove a link that is not     refused
+//   a controller           not empty     add                           linked
+//   any                    any           a card that does not exist    refused
+//   the person (page)      any           Undo: link again              linked again; an artifact is read again first
+//   the person (page)      any           Undo while the host is away   refused (400), untouched
+//   the process            -             host answers 404/403          null (cannot read); other answers throw
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -28,7 +33,7 @@ import http from "node:http";
 import { load, save, LINKS_MAX } from "./rules.mjs";
 import { closeAll } from "./store.mjs";
 import { runTool } from "./tools.mjs";
-import { createHandler } from "./process.mjs";
+import { createHandler, hostArtifact } from "./process.mjs";
 
 const made = [];
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-links-")); made.push(dir); return dir; };
@@ -186,4 +191,75 @@ test("row: the person removes any link from the page", async (t) => {
   assert.equal(cardOf(dir).history.at(-1).by, "owner (page)");
   const bad = await fetch(base + "/unlink", { method: "POST", body: JSON.stringify({ board: WS, card: "001" }) });
   assert.equal(bad.status, 400);
+});
+
+test("row: a controller links like any agent", () => {
+  const dir = seeded([BOSS]);
+  assert.equal(link(dir, { card: "001", kind: "url", ref: "https://example.com/ci" }, BOSS).refused, false);
+  assert.equal(cardOf(dir).links[0].by, BOSS);
+});
+
+test("row: a card that does not exist is refused and nothing changes", () => {
+  const dir = seeded();
+  const before = snap(dir);
+  const r = link(dir, { card: "999", kind: "branch", ref: "b" }, HAND);
+  assert.equal(r.refused, true);
+  assert.equal(snap(dir), before);
+});
+
+test("row: the person's Undo links again, and an artifact is read again first", async (t) => {
+  const dir = seeded([BOSS]);
+  const asked = [];
+  let away = false;
+  const base = await serve(t, dir, async (id) => { asked.push(id); if (away) throw new Error("down"); return id === "report-1" ? { title: "Report", archived: false } : null; });
+  const post = (path, body) => fetch(base + path, { method: "POST", body: JSON.stringify({ board: WS, card: "001", ...body }) });
+  link(dir, { card: "001", kind: "branch", ref: "b" }, HAND);
+  link(dir, { card: "001", kind: "artifact", ref: "report-1" }, HAND);
+  assert.equal((await post("/unlink", { kind: "branch", ref: "b" })).status, 200);
+  assert.equal((await post("/link", { kind: "branch", ref: "b" })).status, 200);
+  assert.equal((await post("/unlink", { kind: "artifact", ref: "report-1" })).status, 200);
+  assert.deepEqual(asked, []);
+  assert.equal((await post("/link", { kind: "artifact", ref: "report-1" })).status, 200);
+  assert.deepEqual(asked, ["report-1"]);
+  assert.deepEqual(cardOf(dir).links.map((l) => [l.kind, l.title, l.by]), [["branch", "b", "owner (page)"], ["artifact", "Report", "owner (page)"]]);
+  // The artifact went away meanwhile: the Undo is refused.
+  await post("/unlink", { kind: "artifact", ref: "report-1" });
+  const gone = await post("/link", { kind: "artifact", ref: "gone-1" });
+  assert.equal(gone.status, 400);
+  assert.match((await gone.json()).error, /no artifact gone-1/);
+  // The host is away: refused, nothing changes.
+  away = true;
+  const before = snap(dir);
+  const r = await post("/link", { kind: "artifact", ref: "report-1" });
+  assert.equal(r.status, 400);
+  assert.match((await r.json()).error, /could not check that artifact/);
+  assert.equal(snap(dir), before);
+});
+
+test("row: the process maps the host's answers about an artifact", async (t) => {
+  const answers = { "ok-1": [200, { artifact: { id: "ok-1", title: "A report", archivedAt: null } }], "old-1": [200, { artifact: { id: "old-1", title: "Old", archivedAt: "2026-11-01T00:00:00Z" } }], "missing-1": [404, { error: "not found" }], "denied-1": [403, { error: "no" }], "broken-1": [500, { error: "boom" }] };
+  const seen = [];
+  const host = http.createServer((req, res) => {
+    seen.push([req.url, req.headers["x-picode-extension-token"]]);
+    const [code, body] = answers[decodeURIComponent(req.url.split("/").pop())] ?? [404, {}];
+    res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(body));
+  });
+  await new Promise((r) => host.listen(0, "127.0.0.1", r));
+  const env = { url: process.env.PICODE_URL, token: process.env.PICODE_EXT_TOKEN };
+  t.after(() => { for (const [k, v] of [["PICODE_URL", env.url], ["PICODE_EXT_TOKEN", env.token]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } });
+  delete process.env.PICODE_URL;
+  await assert.rejects(hostArtifact("ok-1"), /could not be asked/);
+  process.env.PICODE_URL = `http://127.0.0.1:${host.address().port}`;
+  process.env.PICODE_EXT_TOKEN = "tok";
+  assert.deepEqual(await hostArtifact("ok-1"), { title: "A report", archived: false });
+  assert.deepEqual(await hostArtifact("old-1"), { title: "Old", archived: true });
+  assert.equal(await hostArtifact("missing-1"), null);
+  assert.equal(await hostArtifact("denied-1"), null);
+  await assert.rejects(hostArtifact("broken-1"), /could not be asked/);
+  assert.deepEqual(seen[0], ["/api/ext/v1/artifacts/ok-1", "tok"]);
+  // The host stopped: its port refuses the connection.
+  const port = host.address().port;
+  await new Promise((r) => { host.close(r); host.closeAllConnections(); });
+  process.env.PICODE_URL = `http://127.0.0.1:${port}`;
+  await assert.rejects(hostArtifact("ok-1"), /could not be asked/);
 });
