@@ -406,7 +406,7 @@ function route(dirs) {
       json(res, 200, { templates: await dirs.templates() });
       return;
     }
-    const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release", "/unlink": "link", "/link": "link" };
+    const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release", "/unlink": "link", "/link": "link", "/check": "check" };
     if (req.method === "POST" && writes[url.pathname]) {
       if (dirs.secret && req.headers["x-picode-proxy-secret"] !== dirs.secret) {
         json(res, 403, { error: "Writes go through PiCode's page relay." });
@@ -418,6 +418,7 @@ function route(dirs) {
       if (url.pathname === "/comment" && (!args.card || !args.text)) { json(res, 400, { error: "A note needs its card and text." }); return; }
       if (url.pathname === "/move" && !args.card) { json(res, 400, { error: "Move needs its card." }); return; }
       if (url.pathname === "/card" && !args.title) { json(res, 400, { error: "Give the card a title." }); return; }
+      if (url.pathname === "/check" && !args.card) { json(res, 400, { error: "Say which card." }); return; }
       if (url.pathname === "/unlink" || url.pathname === "/link") {
         if (!args.card || !args.kind || !args.ref) { json(res, 400, { error: "Say which link." }); return; }
         args.remove = url.pathname === "/unlink";

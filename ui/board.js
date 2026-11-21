@@ -43,6 +43,8 @@ const I = {
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
+  // Checklist (0.12.0): a box with a tick, for the steps on the card's face.
+  steps: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
 };
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const GH = '<svg class="bd-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>';
@@ -123,6 +125,7 @@ const history = (c) => c.history || [];
 const labels = (c) => c.labels || [];
 const blockers = (c) => c.blockedBy || [];
 const linksOf = (c) => (Array.isArray(c.links) ? c.links : []);
+const stepsOf = (c) => (Array.isArray(c.checklist) ? c.checklist : []);
 const leaseOK = (c) => !!c.assignee && Date.parse(c.assignee.leaseUntil) > Date.now();
 const isDecision = (c) => labels(c).includes("decision");
 const label = (c) => (c.source && c.source.includes("#") ? "#" + c.source.split("#")[1] : c.id);
@@ -246,8 +249,10 @@ function cardHTML(c) {
 // What the card holds, as counts: a count that is zero is absent (plan
 // board-cards, "the card, after"). Links now; files and steps join later.
 function countsHTML(c) {
-  const n = linksOf(c).length;
-  return n ? `<span class="bd-count" title="${n} ${n === 1 ? "link" : "links"}">${icon("link")}${n}<span class="bd-sr"> ${n === 1 ? "link" : "links"}</span></span>` : "";
+  const n = linksOf(c).length, st = stepsOf(c), done = st.filter((x) => x.done).length;
+  const steps = st.length ? `<span class="bd-count" title="${done} of ${st.length} steps done">${icon("steps")}${done}/${st.length}<span class="bd-sr"> steps done</span></span>` : "";
+  const links = n ? `<span class="bd-count" title="${n} ${n === 1 ? "link" : "links"}">${icon("link")}${n}<span class="bd-sr"> ${n === 1 ? "link" : "links"}</span></span>` : "";
+  return steps + links;
 }
 function doneHow(c) {
   const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ") || x.event === "closed upstream");
@@ -464,6 +469,8 @@ function say(e) {
   if (e.startsWith("dispatch: launched")) return "started an agent";
   if (e.startsWith("linked ")) return "linked " + e.replace(/^linked \w+: /, "");
   if (e.startsWith("unlinked ")) return "removed the link " + e.replace(/^unlinked \w+: /, "");
+  const st = e.match(/^(added|ticked|unticked|removed) step: (.*)$/s);
+  if (st) return `${{ added: "added the step", ticked: "ticked", unticked: "unticked", removed: "removed the step" }[st[1]]} ${st[2]}`;
   const m = e.match(/^moved to (\w+)(?:: (.*))?$/s);
   if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2]})` : ""}`;
   return e;
@@ -490,7 +497,17 @@ function drawerHTML() {
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
   const src = url ? `<a class="bd-d-src" href="${esc(url)}">${GH}<span>${srcText}</span>${icon("out")}</a>` : `<span class="bd-d-src">${c.source ? GH : ""}<span>${srcText}</span></span>`;
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
-  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div>${linksHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}${checklistHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div>${linksHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+}
+// The card's checklist (0.12.0): a native box per step, ticked by whoever
+// controls the board or by the person; the add field under them. A card
+// with no steps shows only the field.
+function checklistHTML(c) {
+  const st = stepsOf(c), done = st.filter((x) => x.done).length;
+  const rows = st.map((x) => `<li class="bd-ck ${x.done ? "is-done" : ""}"><label class="bd-ck-main"><input type="checkbox" class="bd-ck-box" id="bd-st-${esc(x.id)}" data-act="tick" data-step="${esc(x.id)}" ${x.done ? "checked" : ""} ${failed ? "disabled" : ""}><span class="bd-ck-text">${esc(x.text)}</span></label>${x.done && x.doneBy ? `<span class="bd-lk-meta">${esc(whoSaid(x.doneBy))}</span>` : ""}${failed ? "" : `<button class="bd-btn is-icon is-quiet bd-lk-x" type="button" data-act="unstep" data-step="${esc(x.id)}" aria-label="Remove step ${esc(x.text)}">${icon("x")}</button>`}</li>`).join("");
+  const add = failed ? "" : `<div class="bd-ck-add"><input class="bd-input" id="bd-step-new" maxlength="200" value="${esc(S.stepText || "")}" placeholder="Add a step" aria-label="Add a step"><button class="bd-btn" type="button" data-act="addstep" data-id="${esc(c.id)}">Add</button></div>`;
+  if (!st.length && !add) return "";
+  return `<div class="bd-d-sec"><p class="bd-d-label">Checklist${st.length ? `<span class="bd-d-count">${done}/${st.length}</span>` : ""}</p>${st.length ? `<ul class="bd-cks">${rows}</ul>` : ""}${add}</div>`;
 }
 // The card's links: an artifact opens in its viewer (door P), an address in
 // the browser, a branch and a merge are named. The section is absent while
@@ -692,6 +709,17 @@ async function unlink(id, i) {
   toast(`Removed ${l.title || l.ref}`, { id, link: l });
   await refresh(true);
 }
+// A step changes at once and is put back if the rules refuse it.
+async function checkStep(id, body, apply, undo) {
+  const c = byId(id);
+  if (!c) return;
+  const before = stepsOf(c).map((x) => ({ ...x }));
+  apply(c); render();
+  try { await call("/check", { board: S.boardId, card: id, ...body }); }
+  catch (e) { c.checklist = before; toast(e.message); render(); return; }
+  if (undo) toast(undo.text, undo.data);
+  await refresh(true);
+}
 async function write(path, body, done) {
   try { await call(path, body); }
   catch (e) { toast(e.message); render(); return false; }
@@ -808,7 +836,7 @@ function act(name, el) {
   const id = el.dataset.id;
   switch (name) {
     case "new": openNew(); break;
-    case "close": S.focusCard = S.open; S.open = null; S.note = ""; render(); break;
+    case "close": S.focusCard = S.open; S.open = null; S.note = ""; S.stepText = ""; render(); break;
     case "clearq": S.q = ""; render(); break;
     case "tab": S.tab = el.dataset.stage; render(); break;
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
@@ -821,6 +849,25 @@ function act(name, el) {
     case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
     case "artifact": if (places && places.artifact) go(places.artifact(el.dataset.ref)); else toast("Open it in Artifacts."); break;
     case "unlink": unlink(S.open, Number(el.dataset.i)); break;
+    case "tick": {
+      const sid = el.dataset.step, done = el.checked;
+      checkStep(S.open, { step: sid, done }, (c) => { c.checklist = stepsOf(c).map((x) => (x.id === sid ? { ...x, done, doneBy: done ? "owner (page)" : undefined } : x)); });
+      break;
+    }
+    case "unstep": {
+      const sid = el.dataset.step, c = byId(S.open), i = c ? stepsOf(c).findIndex((x) => x.id === sid) : -1;
+      if (i < 0) break;
+      const gone = stepsOf(c)[i];
+      checkStep(S.open, { step: sid, remove: true }, (cc) => { cc.checklist = stepsOf(cc).filter((x) => x.id !== sid); }, { text: `Removed ${gone.text}`, data: { id: S.open, step: gone, at: i + 1 } });
+      break;
+    }
+    case "addstep": {
+      const t = (S.stepText || "").trim();
+      if (!t) { const inp = root.querySelector("#bd-step-new"); if (inp) inp.focus(); break; }
+      S.stepText = ""; S.setFocus = "#bd-step-new";
+      checkStep(id, { add: [t] }, (c) => { c.checklist = [...stepsOf(c), { id: "new", text: t, done: false }]; });
+      break;
+    }
     case "inbox": { const c = byId(id), h = c ? [...history(c)].reverse().find((x) => String(x.event).startsWith("dispatch: filed")) : null; go(places.inbox(h && h.inbox ? h.inbox : undefined)); break; }
     case "adopt": chooseWorkspace("/adopt", (name) => "Cards moved to " + name, true); break;
     case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false); break;
@@ -832,6 +879,7 @@ function act(name, el) {
     case "moved-ok": S.movedSeen = D && D.settingsMoved ? D.settingsMoved.at : null; if (pageState && S.movedSeen) pageState.set("moved-seen", S.movedSeen).catch(() => {}); render(); break;
     case "undo": {
       const u = S.toast && S.toast.undo; S.toast = null;
+      if (u && u.step) { const st = u.step; checkStep(u.id, { add: [st.text], at: u.at, done: !!st.done }, (c) => { const l = [...stepsOf(c)]; l.splice(u.at - 1, 0, st); c.checklist = l; }); break; }
       if (u && u.link) { const c = byId(u.id); if (c) c.links = [...linksOf(c), u.link]; render(); write("/link", { board: S.boardId, card: u.id, kind: u.link.kind, ref: u.link.ref, title: u.link.title }); break; }
       if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); }
       break;
@@ -871,13 +919,14 @@ root.addEventListener("click", (e) => {
   const rail = e.target.closest("[data-rail]");
   if (rail) { if (rail.dataset.rail === "done") setDoneOpen(true); else S.expanded[rail.dataset.rail] = true; render(); return; }
   const c = e.target.closest("[data-card]");
-  if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; render(); return; }
+  if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; render(); return; }
   if ((S.keysOpen || S.move) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; render(); }
 });
 root.addEventListener("submit", (e) => { if (e.target.id === "bd-s-form") { e.preventDefault(); saveSettings(); } });
 root.addEventListener("input", (e) => {
   if (e.target.id === "bd-q") { S.q = e.target.value; render(); }
   else if (e.target.id === "bd-note") S.note = e.target.value;
+  else if (e.target.id === "bd-step-new") S.stepText = e.target.value;
   else if (e.target.id === "bd-ask") S.askText = e.target.value;
   else if (S.form && e.target.dataset.set) S.form[e.target.dataset.set] = e.target.value;
 });
@@ -952,12 +1001,13 @@ document.addEventListener("keydown", (e) => {
     else if (S.move) { S.focusCard = S.move.id; S.move = null; }
     else if (S.keysOpen) S.keysOpen = false;
     else if (S.setOpen) { closeSettings(); e.preventDefault(); return; }
-    else if (S.open) { S.focusCard = S.open; S.open = null; S.note = ""; }
+    else if (S.open) { S.focusCard = S.open; S.open = null; S.note = ""; S.stepText = ""; }
     else if (S.q) S.q = "";
     else return;
     e.preventDefault(); if (el.blur && inField) el.blur(); render(); return;
   }
   if (S.ask && e.key === "Enter" && el.id === "bd-ask") { e.preventDefault(); commitAsk(); return; }
+  if (el.id === "bd-step-new" && e.key === "Enter") { e.preventDefault(); const b = root.querySelector('[data-act="addstep"]'); if (b) b.click(); return; }
   if (el.id === "bd-note" && e.key === "Enter") { e.preventDefault(); const b = root.querySelector('[data-act="note"]'); if (b) b.click(); return; }
   if (S.move && /^[1-6]$/.test(e.key)) { e.preventDefault(); const b = root.querySelectorAll(".bd-menu button")[+e.key - 1]; if (b) b.click(); return; }
   if (S.move && (e.key === "ArrowDown" || e.key === "ArrowUp")) {
@@ -969,7 +1019,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "/") { const q = root.querySelector("#bd-q"); if (q) { e.preventDefault(); q.focus(); } return; }
   if (e.key === "?") { e.preventDefault(); S.keysOpen = !S.keysOpen; render(); return; }
   const cur = el.closest ? el.closest(".bd-card, .bd-row, .bd-line") : null;
-  if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.focusDrawer = true; render(); return; }
+  if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; render(); return; }
   if ((e.key === "m" || e.key === "M") && cur && byId(cur.dataset.card) && !failed) {
     e.preventDefault();
     // Beside the card, never on it: the person sees what is moving.

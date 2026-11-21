@@ -3,7 +3,7 @@
 // writer of the Board's database (ADR-0230 item 8). runTool takes the store
 // and the call the host wrote, and answers the picode-tools/1 result plus
 // whether the store changed.
-import { ops, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS } from "./rules.mjs";
+import { ops, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS, stepsOf } from "./rules.mjs";
 
 const fail = (text) => ({ content: [{ type: "text", text }], isError: true });
 const ok = (text, structuredContent) => ({ content: [{ type: "text", text }], structuredContent });
@@ -11,10 +11,11 @@ const ok = (text, structuredContent) => ({ content: [{ type: "text", text }], st
 function cardText(card) {
   const who = card.assignee ? `claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}` : "unclaimed";
   const blocked = card.blockedBy.length ? `blocked by ${card.blockedBy.join(", ")}` : "no blockers";
-  return `${card.id} [${card.column}] ${card.title} (${card.priority}; ${who}; ${blocked})`;
+  const steps = card.checklist?.length ? `; steps ${card.checklist.filter((x) => x.done).length}/${card.checklist.length}` : "";
+  return `${card.id} [${card.column}] ${card.title} (${card.priority}; ${who}; ${blocked}${steps})`;
 }
 
-export const TOOL_NAMES = ["list", "next", "claim", "release", "move", "comment", "create", "link"];
+export const TOOL_NAMES = ["list", "next", "claim", "release", "move", "comment", "create", "link", "check"];
 
 // The artifact a link call names, when it names one: the process reads it
 // through the Host API before the call runs (the tools are synchronous).
@@ -67,6 +68,12 @@ export function runTool(store, req, now = new Date().toISOString(), found = null
       const card = ops.link(store, args, who, found);
       const n = card.links?.length ?? 0;
       return [ok(args.remove ? `Removed the link from ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.` : `Linked to ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.`, { card: summary(card) })];
+    },
+    check() {
+      const card = ops.check(store, args, who);
+      const steps = stepsOf(card), done = steps.filter((x) => x.done).length;
+      const list = steps.map((x, i) => `${i + 1}. [${x.done ? "x" : " "}] ${x.text}`).join("\n");
+      return [ok(`Checklist of ${card.id}: ${done}/${steps.length} done.${list ? "\n" + list : ""}`, { card: summary(card) })];
     },
     create() {
       const { card, duplicate } = ops.create(store, args, who);

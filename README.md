@@ -9,7 +9,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 23, 0.11.0): `board` capability (8 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `picode-extension.json` | Manifest (apiVersion 23, 0.12.0): `board` capability (9 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
 | `execute.mjs` | The executor: hands each of the 7 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 8 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -82,6 +82,20 @@ opens an artifact in its viewer (door P, `artifact`), an address in the
 browser. The person removes a link from the card, with Undo. Fifty links
 at most per card. The decision table is in `docs/plans/board-cards.md`
 (C1) and `links.test.mjs`.
+
+## A checklist on a card (0.12.0)
+
+An agent sets the steps of its work with `check`: `add` a list of steps,
+then `step` (its number or id) with `done` to tick or untick one, or
+`remove` to take it off. Like `move`, it is held to the board's
+controllers; the agent holding a card claimed it, so it is one. The card's
+face shows "3/5" (absent with no steps); the open card lists the steps
+with a box each, who ticked them, and a field to add one. The person adds,
+ticks, unticks and removes steps, whoever controls the board, and a
+removal has Undo. Fifty steps per card, 200 characters each; the activity
+records each change (kind `check`). Steps stay on the card: they are not
+mirrored to the GitHub issue. The decision table is in
+`docs/plans/board-cards.md` (C2) and `checklist.test.mjs`.
 
 ## GitHub provider
 

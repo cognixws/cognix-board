@@ -101,6 +101,7 @@ export function kindOf(event) {
   if (e.startsWith("renumbered from ")) return "renumbered";
   if (e.startsWith("linked ")) return "link";
   if (e.startsWith("unlinked ")) return "unlink";
+  if (/^(added|ticked|unticked|removed) step: /.test(e)) return "check";
   return "event";
 }
 
@@ -109,7 +110,7 @@ export function kindOf(event) {
 // else, and any field the table does not name, goes to extra as JSON, so a
 // store read back equals the store written.
 const BOARD = [["id", "id", "text"], ["name", "name", "text"], ["workspace", "workspace", "text"], ["seq", "seq", "int"], ["settings", "settings", "json"], ["sync", "sync", "json"]];
-const CARD = [["id", "id", "text"], ["title", "title", "text"], ["body", "body", "text"], ["source", "source", "text"], ["labels", "labels", "json"], ["priority", "priority", "text"], ["column", "col", "text"], ["assignee", "assignee", "json"], ["blockedBy", "blocked_by", "json"], ["updatedAt", "updated_at", "text"], ["links", "links", "json"]];
+const CARD = [["id", "id", "text"], ["title", "title", "text"], ["body", "body", "text"], ["source", "source", "text"], ["labels", "labels", "json"], ["priority", "priority", "text"], ["column", "col", "text"], ["assignee", "assignee", "json"], ["blockedBy", "blocked_by", "json"], ["updatedAt", "updated_at", "text"], ["links", "links", "json"], ["checklist", "checklist", "json"]];
 const EVENT = [["at", "at", "text"], ["by", "by", "text"], ["event", "text", "text"]];
 
 function encode(obj, fields, skip = []) {
@@ -177,8 +178,8 @@ function write(db, store, current) {
   const boards = store.boards ?? {};
   const upBoard = db.prepare(`INSERT INTO boards (key, id, name, workspace, seq, settings, sync, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(key) DO UPDATE SET id = excluded.id, name = excluded.name, workspace = excluded.workspace, seq = excluded.seq, settings = excluded.settings, sync = excluded.sync, extra = excluded.extra`);
-  const upCard = db.prepare(`INSERT INTO cards (board, key, id, title, body, source, labels, priority, col, assignee, blocked_by, updated_at, links, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(board, key) DO UPDATE SET id = excluded.id, title = excluded.title, body = excluded.body, source = excluded.source, labels = excluded.labels, priority = excluded.priority, col = excluded.col, assignee = excluded.assignee, blocked_by = excluded.blocked_by, updated_at = excluded.updated_at, links = excluded.links, extra = excluded.extra`);
+  const upCard = db.prepare(`INSERT INTO cards (board, key, id, title, body, source, labels, priority, col, assignee, blocked_by, updated_at, links, checklist, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(board, key) DO UPDATE SET id = excluded.id, title = excluded.title, body = excluded.body, source = excluded.source, labels = excluded.labels, priority = excluded.priority, col = excluded.col, assignee = excluded.assignee, blocked_by = excluded.blocked_by, updated_at = excluded.updated_at, links = excluded.links, checklist = excluded.checklist, extra = excluded.extra`);
   const delEvents = db.prepare("DELETE FROM card_events WHERE board = ? AND card = ?");
   const addEvent = db.prepare("INSERT INTO card_events (board, card, n, at, by, kind, text, data) VALUES (?, ?, ?, ?, ?, ?, ?, ?)");
   const delCard = db.prepare("DELETE FROM cards WHERE board = ? AND key = ?");
@@ -200,7 +201,7 @@ function write(db, store, current) {
     for (const [ck, card] of Object.entries(cards)) {
       if (old?.cards?.[ck] && cardSig(old.cards[ck]) === cardSig(card)) continue;
       const { cols, extra } = encode(card, CARD, ["history"]);
-      upCard.run(key, ck, cols.id, cols.title, cols.body, cols.source, cols.labels, cols.priority, cols.col, cols.assignee, cols.blocked_by, cols.updated_at, cols.links, extra);
+      upCard.run(key, ck, cols.id, cols.title, cols.body, cols.source, cols.labels, cols.priority, cols.col, cols.assignee, cols.blocked_by, cols.updated_at, cols.links, cols.checklist, extra);
       delEvents.run(key, ck);
       (card.history ?? []).forEach((h, n) => {
         const e = eventRow(h ?? {});

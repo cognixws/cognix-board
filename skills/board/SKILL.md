@@ -14,8 +14,11 @@ another human, marked on every card you read.
    were given a task and no card exists for it, `create` one first.
 2. `claim` the card. The lease (default 45 minutes, at most 240) is your
    reservation; `claim` the same card again before it runs out to renew it.
-3. Read the card: body, acceptance notes, blockers, linked files.
-4. Work, and `comment` at each milestone. The page shows your latest note
+3. Read the card: body, acceptance notes, blockers, linked files. Set
+   its steps with `check` (`add`, a list of 2 to 8 concrete steps); the
+   person sees "0/5" on the card.
+4. Work: tick each step as it is done (`check` with `step`), and `comment`
+   at each milestone. The page shows your latest note
    on the card, so write what is true now in one line.
 5. Ready to land: `move` to `review` and `comment` the branch and what to
    check. `link` the branch (`kind: branch`) and anything you published
@@ -33,7 +36,7 @@ The person can name the agents that control cards, board by board: each
 workspace's board has its own list, and its own limit of agents in Doing.
 `list` and `next` tell you when a board has one: the answer ends with who
 controls that board. If you are
-not one of them, `create`, `claim`, `move` and `release` are refused, and
+not one of them, `create`, `claim`, `move`, `release` and `check` are refused, and
 the loop above becomes:
 
 1. `list` or `next` to read the cards. Your task has a card; a controller

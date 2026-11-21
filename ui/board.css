@@ -353,6 +353,22 @@ a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 .bd-log span.bd-who-log { color: var(--bd-muted); }
 .bd-log .bd-mirror { color: var(--bd-muted); display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; white-space: nowrap; }
 .bd-mirror .bd-gh { width: 11px; height: 11px; fill: currentColor; flex: none; }
+/* A card's checklist (0.12.0): a native box per step, its text, who ticked
+   it, remove; the add field under the steps. */
+.bd-d-count { margin-left: 8px; font-variant-numeric: tabular-nums; color: var(--bd-muted); font-weight: 400; }
+.bd-cks { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px 8px; padding: 0; list-style: none; }
+.bd-ck { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 0 0 8px; border-radius: 8px; }
+.bd-ck:hover { background: var(--bd-fill); }
+.bd-ck-main { display: inline-flex; align-items: flex-start; gap: 10px; flex: 1 1 auto; min-width: 0; padding: 8px 0; cursor: pointer; }
+.bd-ck-box { width: 16px; height: 16px; margin: 1px 0 0; flex: none; accent-color: var(--pc-accent); cursor: pointer; }
+.bd-ck-text { min-width: 0; overflow-wrap: anywhere; line-height: 18px; }
+.bd-ck.is-done .bd-ck-text { color: var(--bd-muted); }
+.bd-ck .bd-lk-x { opacity: 0; }
+.bd-ck:hover .bd-lk-x, .bd-ck .bd-lk-x:focus-visible { opacity: 1; }
+@media (hover: none) { .bd-ck .bd-lk-x { opacity: 1; } }
+/* Who ticked a step is a name: it keeps its width beside the text. */
+.bd-ck .bd-lk-meta { flex: none; max-width: 35%; }
+.bd-ck-add { display: flex; gap: 8px; }
 /* A card's links: one row each, the thing first, who linked it, remove. */
 .bd-links { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
 .bd-lk { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 0 0 8px; border-radius: 8px; }
@@ -490,6 +506,11 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-lk-main { grid-column: 1; grid-row: 1; }
   .bd-lk-meta { grid-column: 1; grid-row: 2; max-width: none; padding-left: 23px; }
   .bd-lk-x { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
+  /* A step's who goes under its text too, aligned with it. */
+  .bd-ck { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
+  .bd-ck-main { grid-column: 1; grid-row: 1; padding-bottom: 2px; }
+  .bd-ck .bd-lk-meta { grid-column: 1; grid-row: 2; max-width: none; padding: 0 0 8px 26px; }
+  .bd-ck .bd-lk-x { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
 }
 @keyframes bd-up { from { transform: translateY(32px); opacity: 0; } }
 

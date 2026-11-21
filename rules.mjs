@@ -18,8 +18,8 @@ export const isDecision = (card) => (card.labels ?? []).includes("decision");
 // tool cannot look one up). Empty means every agent, as before the setting
 // existed. Only a caller that passes the list is held to it: the tools do,
 // the page's process does not, so the person is never restricted.
-export const CONTROL_TOOLS = ["create", "move", "claim", "release"];
-const ASK = { create: "create the card", move: "move the card", claim: "put the card in Doing", release: "return the card to Ready" };
+export const CONTROL_TOOLS = ["create", "move", "claim", "release", "check"];
+const ASK = { create: "create the card", move: "move the card", claim: "put the card in Doing", release: "return the card to Ready", check: "change its checklist" };
 
 export function parseControllers(value) {
   return [...new Set(String(value ?? "").split(/[\s,;]+/).filter(Boolean))];
@@ -243,6 +243,7 @@ export function summary(card) {
     assignee: card.assignee ? card.assignee.agent : null,
     blockedBy: card.blockedBy, updatedAt: card.updatedAt,
     links: linksOf(card).map(({ kind, ref, title }) => ({ kind, ref, title })),
+    steps: stepsOf(card).map(({ id, text, done }, i) => ({ n: i + 1, id, text, done: !!done })),
   };
 }
 
@@ -280,6 +281,27 @@ export function linkRef(kind, ref) {
   return kind === "merge" ? r.toLowerCase() : r;
 }
 export const linksOf = (card) => (Array.isArray(card?.links) ? card.links : []);
+
+// A card's checklist (0.12.0, plan board-cards C2, owner D4 a): steps the
+// agent sets and ticks, "3/5" on the card's face. Held to the board's
+// controllers like move (the agent that holds a card claimed it, so it is
+// one); the person on the page is never held to the list.
+export const STEPS_MAX = 50;
+export const STEP_TEXT_MAX = 200;
+export const stepsOf = (card) => (Array.isArray(card?.checklist) ? card.checklist : []);
+function stepText(t) {
+  const text = String(t ?? "").replace(/\s+/g, " ").trim();
+  if (!text) throw new Error("A step needs its text.");
+  if (text.length > STEP_TEXT_MAX) throw new Error(`A step is at most ${STEP_TEXT_MAX} characters.`);
+  return text;
+}
+// A step by its number on the list (1, 2, …) or its id (s1, s2, …).
+function stepAt(card, step) {
+  const steps = stepsOf(card);
+  const n = typeof step === "number" || /^\d+$/.test(String(step ?? "")) ? Number(step) - 1 : steps.findIndex((x) => x.id === String(step));
+  if (!Number.isInteger(n) || n < 0 || n >= steps.length) throw new Error(`${card.id} has no step ${step ?? ""}; it has ${steps.length}.`.replace(" ;", ";"));
+  return n;
+}
 
 export const ops = {
   list(store, args, who) {
@@ -405,6 +427,52 @@ export const ops = {
     card.links = links;
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "link", event: `linked ${kind}: ${link.title}`, link: kind, ref });
+    return card;
+  },
+
+  // Adds steps (add: one text or a list, at: where), or changes one step
+  // (step: its number or id) with done: true/false, or removes it.
+  check(store, args, who) {
+    const { agent, now } = who;
+    control("check", who, boardOf(store, args.board, who?.workspace).board);
+    const { card } = requireCard(store, args, who);
+    const hasAdd = args.add !== undefined && args.add !== null;
+    const hasStep = args.step !== undefined && args.step !== null && args.step !== "";
+    if (hasAdd === hasStep) throw new Error("Pass add (new steps) or step (one to tick, untick or remove), not both.");
+    const steps = [...stepsOf(card)];
+    const log = (op, text, extra = {}) => card.history.push({ at: now, by: agent, kind: "check", event: `${op} step: ${text}`, op, ...extra });
+    if (hasAdd) {
+      const texts = (Array.isArray(args.add) ? args.add : [args.add]).map(stepText);
+      if (!texts.length) throw new Error("A step needs its text.");
+      if (steps.length + texts.length > STEPS_MAX) throw new Error(`${card.id} can hold ${STEPS_MAX} steps; it has ${steps.length}.`);
+      const at = args.at === undefined || args.at === null ? steps.length : Math.min(Math.max(Number(args.at) - 1, 0), steps.length);
+      if (!Number.isInteger(at)) throw new Error("at is a step's number.");
+      let next = Number(card.stepSeq ?? 0) || steps.reduce((m, x) => Math.max(m, Number(String(x.id).slice(1)) || 0), 0);
+      const made = texts.map((text) => ({ id: `s${++next}`, text, done: !!args.done, by: agent, at: now, ...(args.done ? { doneBy: agent, doneAt: now } : {}) }));
+      steps.splice(at, 0, ...made);
+      card.stepSeq = next;
+      card.checklist = steps;
+      card.updatedAt = now;
+      for (const m of made) log("added", m.text, { step: m.id });
+      return card;
+    }
+    const n = stepAt(card, args.step);
+    const s = { ...steps[n] };
+    if (args.remove) {
+      steps.splice(n, 1);
+      card.checklist = steps;
+      card.updatedAt = now;
+      log("removed", s.text, { step: s.id });
+      return card;
+    }
+    const done = args.done === undefined ? true : !!args.done;
+    if (!!s.done === done) return card; // already so: nothing to record
+    if (done) Object.assign(s, { done: true, doneBy: agent, doneAt: now });
+    else { s.done = false; delete s.doneBy; delete s.doneAt; }
+    steps[n] = s;
+    card.checklist = steps;
+    card.updatedAt = now;
+    log(done ? "ticked" : "unticked", s.text, { step: s.id });
     return card;
   },
 
