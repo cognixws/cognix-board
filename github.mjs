@@ -1,6 +1,6 @@
 // board GitHub Issues provider: fetch issues, upsert cards by
 // external id, mirror agent notes back as issue comments. No PiCode
-// imports: the store shape is the boards.json contract execute.mjs owns.
+// imports: the store shape is the one store.mjs reads from the Board's database.
 //
 // Decision table (upstream state × card state → action):
 // - open issue, no card            → create in backlog
@@ -157,11 +157,11 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
         id, ...fields, source,
         priority: priorityOf(names),
         column: "backlog", assignee: null, blockedBy: [],
-        history: [{ at: now, by: "github-sync", event: `imported ${source}${issue.state === "closed" ? " (already closed upstream)" : ""}` }],
+        history: [{ at: now, by: "github-sync", kind: "imported", event: `imported ${source}${issue.state === "closed" ? " (already closed upstream)" : ""}` }],
       };
       if (issue.state === "closed") {
         card.column = "done";
-        card.history.push({ at: now, by: "github-sync", event: "closed upstream" });
+        card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "closed upstream" });
         closed++;
       }
       board.cards[id] = card;
@@ -172,11 +172,11 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
     updated++;
     if (issue.state === "closed" && card.column !== "done") {
       card.column = "done";
-      card.history.push({ at: now, by: "github-sync", event: "closed upstream" });
+      card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "closed upstream" });
       closed++;
     } else if (issue.state !== "closed" && card.column === "done") {
       card.column = "backlog";
-      card.history.push({ at: now, by: "github-sync", event: "reopened upstream" });
+      card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "reopened upstream" });
       reopened++;
     }
   }

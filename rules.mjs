@@ -3,8 +3,8 @@
 // page obeys the same columns, leases, WIP cap and merge rule as a tool call.
 // Ops mutate the store in place and throw Error with the user-facing message
 // on refusal; the callers wrap that into their own response shapes.
-import { readFileSync, writeFileSync, renameSync, mkdirSync, existsSync } from "node:fs";
-import { join } from "node:path";
+// The store itself lives in the extension's database (store.mjs, 0.10.0).
+export { load, save, kindOf } from "./store.mjs";
 
 export const COLUMNS = ["backlog", "ready", "doing", "review", "blocked", "done"];
 export const MERGE_RE = /^merge\s+\S+/;
@@ -12,7 +12,6 @@ export const MERGE_RE = /^merge\s+\S+/;
 // closes with that answer instead of a merge.
 export const DECIDED_RE = /^decided:\s*\S+/;
 export const isDecision = (card) => (card.labels ?? []).includes("decision");
-export const storeFile = (dataDir) => join(dataDir, "boards.json");
 
 // Who controls cards. The setting `controllers` names agents by id, the one
 // thing a tool call carries about its caller (a name is not unique and the
@@ -169,24 +168,6 @@ export function saveSettings(store, key, input) {
   return next;
 }
 
-export function load(dataDir) {
-  mkdirSync(dataDir, { recursive: true });
-  const file = storeFile(dataDir);
-  if (!existsSync(file)) return { boards: {} };
-  try {
-    const store = JSON.parse(readFileSync(file, "utf8"));
-    if (store && typeof store === "object" && store.boards) return store;
-  } catch { /* corrupt store starts empty rather than failing every call */ }
-  return { boards: {} };
-}
-
-export function save(dataDir, store) {
-  const file = storeFile(dataDir);
-  const tmp = file + ".tmp-" + process.pid;
-  writeFileSync(tmp, JSON.stringify(store, null, 2));
-  renameSync(tmp, file);
-}
-
 // A board belongs to a workspace: its key and its `workspace` are the
 // workspace's id, its name the workspace's name. A board with no workspace
 // is the one board every install had before 0.8.0 ("main"); it waits for a
@@ -240,7 +221,7 @@ export function adopt(store, from, ws, now = new Date().toISOString()) {
     const was = card.id;
     card.id = renamed[was];
     card.blockedBy = (card.blockedBy ?? []).map((b) => renamed[b] ?? b);
-    card.history = [...(card.history ?? []), { at: now, by: "board", event: `renumbered from ${was}` }];
+    card.history = [...(card.history ?? []), { at: now, by: "board", kind: "renumbered", event: `renumbered from ${was}` }];
     board.cards[card.id] = card;
   }
   delete store.boards[from];
@@ -304,7 +285,7 @@ export const ops = {
       // The holder claiming again renews: the lease runs from now, the card
       // stays where it is, and the Doing limit is not asked twice.
       card.assignee.leaseUntil = new Date(Date.now() + minutes * 60000).toISOString();
-      card.history.push({ at: now, by: agent, event: `renewed for ${minutes}m` });
+      card.history.push({ at: now, by: agent, kind: "renewed", event: `renewed for ${minutes}m` });
       return card;
     }
     if (card.blockedBy.length) throw new Error(`${card.id} is blocked.`);
@@ -313,7 +294,7 @@ export const ops = {
     card.assignee = { agent, since: now, leaseUntil: new Date(Date.now() + minutes * 60000).toISOString() };
     card.column = "doing";
     card.updatedAt = now;
-    card.history.push({ at: now, by: agent, event: `claimed for ${minutes}m` });
+    card.history.push({ at: now, by: agent, kind: "claimed", event: `claimed for ${minutes}m` });
     return card;
   },
 
@@ -326,7 +307,7 @@ export const ops = {
     card.assignee = null;
     card.column = "ready";
     card.updatedAt = now;
-    card.history.push({ at: now, by: agent, event: "released to ready" });
+    card.history.push({ at: now, by: agent, kind: "released", event: "released to ready" });
     return card;
   },
 
@@ -347,7 +328,7 @@ export const ops = {
     }
     card.column = args.to;
     card.updatedAt = now;
-    card.history.push({ at: now, by: agent, event: `moved to ${args.to}${args.reason ? `: ${args.reason}` : ""}` });
+    card.history.push({ at: now, by: agent, kind: "moved", event: `moved to ${args.to}${args.reason ? `: ${args.reason}` : ""}`, to: args.to, ...(args.reason ? { reason: String(args.reason) } : {}) });
     return card;
   },
 
@@ -355,7 +336,7 @@ export const ops = {
     const { agent, now } = who;
     const { card } = requireCard(store, args, who);
     card.updatedAt = now;
-    card.history.push({ at: now, by: agent, event: `note: ${args.text}` });
+    card.history.push({ at: now, by: agent, kind: "note", event: `note: ${args.text}` });
     return card;
   },
 
@@ -376,7 +357,7 @@ export const ops = {
       id, title: args.title, body: args.body ?? "", source: args.source ?? null,
       labels: args.labels ?? [], priority: args.priority ?? "medium",
       column: "backlog", assignee: null, blockedBy: [], updatedAt: now,
-      history: [{ at: now, by: agent, event: "created" }],
+      history: [{ at: now, by: agent, kind: "created", event: "created" }],
     };
     return { card: target.cards[id], duplicate: false };
   },

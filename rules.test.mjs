@@ -1,13 +1,13 @@
 // Board rules and page endpoints: node --test examples/extensions/board/rules.test.mjs
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import { mkdtempSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { spawnSync } from "node:child_process";
-import { fileURLToPath } from "node:url";
 import { ops, load, save, parseControllers, mayControl, adopt, findBoard, boardSettings, cleanSettings, moveSettings, saveSettings, placeRepo, COLUMNS } from "./rules.mjs";
+import { closeAll } from "./store.mjs";
+import { runTool } from "./tools.mjs";
 import { createHandler, agentsOnCards, githubView, onWorkspaces, tidyBoards, dispatchPass, settingsToMove } from "./process.mjs";
 import { mirrorableNotes } from "./github.mjs";
 
@@ -17,7 +17,7 @@ const WS = "ws-picode";
 // Every store of a test lives in a folder of its own, removed when the file ends.
 const made = [];
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-test-")); made.push(dir); return dir; };
-after(() => { for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
+after(() => { closeAll(); for (const dir of made) rmSync(dir, { recursive: true, force: true }); });
 const who = { agent: "tester", now: NOW };
 
 function seed(over = {}) {
@@ -220,8 +220,7 @@ test("POST /card creates through the shared rules; POST /move enforces the merge
     "Done needs an observed merge: pass reason as in merge <revision>.");
   const ok = await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: card.id, to: "done", reason: "merge a1b2c3d" }) });
   assert.equal(ok.status, 200);
-  const store = JSON.parse(readFileSync(join(dir, "boards.json"), "utf8"));
-  assert.equal(store.boards[WS].cards[card.id].column, "done");
+  assert.equal(load(dir).boards[WS].cards[card.id].column, "done");
 });
 
 test("writes demand the proxy secret when one is set", async (t) => {
@@ -242,10 +241,10 @@ test("GET /status still answers and unknown paths 404", async (t) => {
   assert.equal((await fetch(new URL("/nope", url))).status, 404);
 });
 
-test("load repairs a corrupt store file", () => {
+test("an unreadable database is refused, never read as an empty board", () => {
   const dir = tmp();
-  writeFileSync(join(dir, "boards.json"), "{not json");
-  assert.deepEqual(load(dir), { boards: {} });
+  writeFileSync(join(dir, "data.db"), "not a database at all, and long enough to have a header");
+  assert.throws(() => load(dir));
 });
 
 // Who controls cards (setting `controllers`). One test per row of the table
@@ -260,17 +259,18 @@ test("load repairs a corrupt store file", () => {
 //   a holder off the list      claim (renew), release        not empty   refused
 //   an agent off the list      a decision card               not empty   refused
 //   the dispatch pass          files and marks a ready card  any         works
-const EXECUTE = fileURLToPath(new URL("./execute.mjs", import.meta.url));
 const BOSS = "admin-7be757ca9efe5c94", HAND = "worker-0a1b2c3d4e5f6a7b";
 
-// One real tool call: the request the host writes on the executor's stdin.
-// `controllers`, when given, is saved as every board's own list first, the
-// way the person sets it on the page (0.9.0).
+// One tool call: the request the host writes on the executor's stdin, run
+// the way the process runs it (the executor hands it over: store.test.mjs
+// drives that hop end to end). `controllers`, when given, is saved as every
+// board's own list first, the way the person sets it on the page (0.9.0).
 function tool(dir, name, args, agent, controllers, workspace = WS) {
   if (controllers !== undefined) setControllers(dir, controllers);
   const req = { protocol: "picode-tools/1", capability: "board", tool: name, arguments: args, context: { dataDir: dir, agent, workspace }, settings: {} };
-  const run = spawnSync(process.execPath, [EXECUTE], { input: JSON.stringify(req), encoding: "utf8" });
-  const out = JSON.parse(run.stdout);
+  const store = load(dir);
+  const { result: out, write } = runTool(store, req);
+  if (write) save(dir, store);
   return { text: out.content[0].text, refused: !!out.isError, data: out.structuredContent };
 }
 function setControllers(dir, controllers) {
@@ -283,7 +283,7 @@ function setControllers(dir, controllers) {
   if (changed) save(dir, store);
 }
 const seeded = () => { const dir = tmp(); save(dir, seed()); return dir; };
-const stored = (dir) => readFileSync(join(dir, "boards.json"), "utf8");
+const stored = (dir) => JSON.stringify(load(dir));
 // The cards as they are, for "the store is untouched": the settings a test
 // saves first are not what a refused call could change.
 // One board's settings, saved as the person saves them on the page.
@@ -589,7 +589,7 @@ test("row: a ready card's agent starts in the card's own workspace, and only whe
   await dispatchPass({ dataDir: dir, call });
   assert.deepEqual(asked.map((b) => [b.board, b.card, b.workspaceId]), [[WS, "001", WS], [OTHER, "001", OTHER]]);
   const after = JSON.parse(stored(dir));
-  assert.deepEqual(after.boards[OTHER].cards["001"].history.at(-1), { at: after.boards[OTHER].cards["001"].history.at(-1).at, by: "board", event: "dispatch: filed for approval", inbox: "req-2" });
+  assert.deepEqual(after.boards[OTHER].cards["001"].history.at(-1), { at: after.boards[OTHER].cards["001"].history.at(-1).at, by: "board", kind: "dispatch", event: "dispatch: filed for approval", inbox: "req-2" });
   assert.deepEqual([after.boards.main.cards["001"].history, after.boards["ws-off"].cards["001"].history], [[], []]);
 });
 
