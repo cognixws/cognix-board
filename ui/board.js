@@ -8,6 +8,10 @@
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5, POLL_MS = 5000, TICK_MS = 30000;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const MERGE_RE = /^merge\s+\S+/, DECIDED_RE = /^decided:\s*\S+/;
+// A merge's commit reads as git prints it short (12 characters); the full
+// one stays in the card's history and its merge link.
+const MERGED = /^merge\s+([0-9a-f]{7,40})$/i;
+const shortRev = (r) => String(r).slice(0, 12);
 
 const STAGES = [
   { id: "backlog", name: "Backlog" }, { id: "ready", name: "Ready" }, { id: "doing", name: "Doing" },
@@ -258,7 +262,8 @@ function doneHow(c) {
   const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ") || x.event === "closed upstream");
   if (!h) return "";
   if (h.event === "closed upstream") return `<span class="bd-row-how">Closed on GitHub</span>`;
-  const why = h.event.slice(15);
+  const why = h.event.slice(15), rev = MERGED.exec(why);
+  if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
   return DECIDED_RE.test(why) ? `<span class="bd-row-how">Decided</span>` : `<span class="bd-row-how is-code">${esc(why)}</span>`;
 }
 function doneRowHTML(c) {
@@ -458,7 +463,7 @@ const whoSaid = (by) => {
   if (by === "board" || by === "picode-board") return "Board";
   return agentById(by).name;
 };
-function say(e) {
+function say(e, h) {
   if (e === "created") return "created this card";
   if (e === "closed upstream") return "saw it closed on GitHub";
   if (e === "released to ready") return "put it back in Ready";
@@ -472,6 +477,8 @@ function say(e) {
   const st = e.match(/^(added|ticked|unticked|removed) step: (.*)$/s);
   if (st) return `${{ added: "added the step", ticked: "ticked", unticked: "unticked", removed: "removed the step" }[st[1]]} ${st[2]}`;
   const m = e.match(/^moved to (\w+)(?:: (.*))?$/s);
+  const rev = m && m[1] === "done" && m[2] ? MERGED.exec(m[2]) : null;
+  if (rev) return h && h.observed ? `moved it to Done when its branch merged (${shortRev(rev[1])})` : `moved it to Done, merged (${shortRev(rev[1])})`;
   if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2]})` : ""}`;
   return e;
 }
@@ -491,7 +498,7 @@ function drawerHTML() {
   }
   const log = [...history(c)].reverse().map((h) => {
     const e = String(h.event), note = e.startsWith("note: ");
-    return `<li><time>${since(h.at)}</time><div>${esc(whoSaid(h.by))}${note ? "" : ` <span class="bd-who-log">${esc(say(e))}</span>`}${h.mirrored ? `<span class="bd-mirror">${GH}On GitHub too</span>` : ""}${note ? `<span class="is-note">${esc(e.slice(6))}</span>` : ""}</div></li>`;
+    return `<li><time>${since(h.at)}</time><div>${esc(whoSaid(h.by))}${note ? "" : ` <span class="bd-who-log">${esc(say(e, h))}</span>`}${h.mirrored ? `<span class="bd-mirror">${GH}On GitHub too</span>` : ""}${note ? `<span class="is-note">${esc(e.slice(6))}</span>` : ""}</div></li>`;
   }).join("");
   const url = issueURL(c);
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
@@ -518,6 +525,8 @@ function linkMain(l) {
   const title = esc(l.title || l.ref);
   if (l.kind === "artifact" && places) return `<button class="bd-lk-main" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${glyph}<span class="bd-lk-title">${title}</span></button>`;
   if (l.kind === "url") return `<a class="bd-lk-main" href="${esc(l.ref)}" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">${title}</span></a>`;
+  // A merge says what it is: a bare commit means nothing to most people.
+  if (l.kind === "merge") return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">Merged as <span class="is-code">${esc(shortRev(l.ref))}</span></span></span>`;
   return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title ${l.kind === "artifact" ? "" : "is-code"}">${title}</span></span>`;
 }
 function linksHTML(c) {

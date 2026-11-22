@@ -280,7 +280,9 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-row-title { flex: 1; min-width: 0; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
 .bd-row-how { font-size: 12px; color: var(--bd-muted); white-space: nowrap; flex: none; }
 .bd-row-how.is-code { font-family: var(--pc-font-code); font-size: 11px; }
-@container bdlane (max-width: 420px) { .bd-row-how { display: none; } }
+/* A narrow lane keeps the word (Merged, Decided) and drops the commit or
+   a free-text reason, which would push the title out. */
+@container bdlane (max-width: 420px) { .bd-row-how.is-code, .bd-row-how .is-code { display: none; } }
 
 /* Primary empty, no-results */
 .bd-empty { flex: 1; align-self: stretch; min-width: 320px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 32px; }
@@ -378,6 +380,7 @@ a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-decoration: underline; }
 .bd-lk-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-lk-title.is-code { font-family: var(--pc-font-code); font-size: 12px; }
+.bd-lk-title .is-code, .bd-row-how .is-code { font-family: var(--pc-font-code); font-size: 12px; }
 /* Who and when give way before the title does. */
 .bd-lk-meta { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--bd-muted); white-space: nowrap; }
 .bd-lk-x { flex: none; opacity: 0; }

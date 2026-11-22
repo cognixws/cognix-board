@@ -303,6 +303,65 @@ function stepAt(card, step) {
   return n;
 }
 
+// Done when the merge lands (0.13.0, plan board-cards C3, owner D3 b). The
+// process reads, through merge:read, whether the branch of a card in Review
+// is in its workspace's target branch. What it asks about: the card's last
+// branch link, else the agent holding it (the branch of that agent's own
+// folder). A card moves only after the Board saw its branch not merged, so a
+// branch with no work of its own, or a link to an old branch, never closes a
+// card. The table is in docs/plans/board-cards.md (C3).
+export function mergeQuestion(board, card) {
+  if (card.column !== "review") return null;
+  const branch = linksOf(card).filter((l) => l.kind === "branch").at(-1)?.ref;
+  const tip = card.mergeWatch?.tip || "";
+  if (branch) return { workspace: board.workspace || board.id, branch, tip, key: "branch:" + branch };
+  if (card.assignee?.agent) return { agentId: card.assignee.agent, tip, key: "agent:" + card.assignee.agent };
+  return null;
+}
+
+// Applies the host's answer to a card still in Review: "open" (seen not
+// merged), "already" (merged when first seen: watched, not moved), "moved"
+// (to Done, by the Board, with the revision that landed it), "none" (no
+// branch of its own to watch), "same" (nothing changed).
+export function applyMerge(card, q, answer, now) {
+  if (!answer || card.column !== "review") return "same";
+  if (!answer.branch) {
+    if (!card.mergeWatch) return "same";
+    delete card.mergeWatch;
+    return "none";
+  }
+  const before = JSON.stringify(card.mergeWatch ?? null);
+  let w = card.mergeWatch && card.mergeWatch.key === q.key && card.mergeWatch.branch === answer.branch ? { ...card.mergeWatch } : { key: q.key, branch: answer.branch, seenOpen: false };
+  if (answer.tip) w.tip = answer.tip;
+  if (!answer.merged) {
+    w.seenOpen = true;
+    card.mergeWatch = w;
+    return JSON.stringify(w) === before ? "same" : "open";
+  }
+  if (!w.seenOpen) {
+    w.mergedFirst = true;
+    card.mergeWatch = w;
+    return JSON.stringify(w) === before ? "same" : "already";
+  }
+  const revision = String(answer.revision || answer.tip);
+  delete card.mergeWatch;
+  card.column = "done";
+  card.updatedAt = now;
+  card.history.push({ at: now, by: "board", kind: "moved", event: `moved to done: merge ${revision}`, to: "done", reason: `merge ${revision}`, observed: true, branch: answer.branch });
+  const links = linksOf(card);
+  if (!links.some((l) => l.kind === "merge" && l.ref === revision.toLowerCase()) && links.length < LINKS_MAX) {
+    card.links = [...links, { kind: "merge", ref: revision.toLowerCase(), title: revision.slice(0, 12), by: "board", at: now }];
+  }
+  return "moved";
+}
+
+// A card that left Review stops being watched.
+export function dropMergeWatch(card) {
+  if (card.column === "review" || !card.mergeWatch) return false;
+  delete card.mergeWatch;
+  return true;
+}
+
 export const ops = {
   list(store, args, who) {
     const { board } = boardOf(store, args.board, who?.workspace);

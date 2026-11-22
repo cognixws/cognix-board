@@ -14,7 +14,7 @@ import {
   parseRepo, parseApiBase, fetchIssues, syncStore, mirrorableNotes,
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
-import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS } from "./rules.mjs";
+import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
 import { runTool, artifactToRead } from "./tools.mjs";
 
@@ -199,6 +199,47 @@ export async function hostArtifact(id) {
     if (/answered (404|403)/.test(e.message)) return null;
     throw new Error("COGNIX[WS] could not be asked about that artifact");
   }
+}
+
+// Whether a branch landed (merge:read): the host's answer, or null when it
+// could not say (away, an older host, a workspace the Board is off in).
+export async function hostMergeRead(q) {
+  if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return null;
+  const params = new URLSearchParams();
+  for (const k of ["workspace", "branch", "agentId", "tip"]) if (q[k]) params.set(k, q[k]);
+  try { return await hostCall("/api/ext/v1/merge/branch?" + params); } catch { return null; }
+}
+
+// Every minute: each card in Review whose branch can be named is asked
+// about; one that landed moves to Done (plan board-cards C3). The reads
+// take time, so each answer is applied to the store as it is then.
+export async function mergeTick(dir = dataDir, read = hostMergeRead, now = () => new Date().toISOString()) {
+  let store;
+  try { store = load(dir); } catch { return { asked: 0, moved: 0 }; }
+  if (!store.settingsMoved) return { asked: 0, moved: 0 };
+  const asks = [];
+  let dropped = false;
+  for (const [key, board] of Object.entries(store.boards ?? {})) {
+    for (const [ck, card] of Object.entries(board.cards ?? {})) {
+      if (dropMergeWatch(card)) dropped = true;
+      const q = mergeQuestion(board, card);
+      if (q) asks.push({ key, ck, q });
+    }
+  }
+  if (dropped) save(dir, store);
+  let moved = 0;
+  for (const { key, ck, q } of asks) {
+    const answer = await read(q);
+    if (!answer) continue;
+    const fresh = load(dir);
+    const card = fresh.boards[key]?.cards?.[ck];
+    if (!card || JSON.stringify(mergeQuestion(fresh.boards[key], card)?.key) !== JSON.stringify(q.key)) continue;
+    const out = applyMerge(card, q, answer, now());
+    if (out === "same") continue;
+    if (out === "moved") moved++;
+    save(dir, fresh);
+  }
+  return { asked: asks.length, moved };
 }
 
 // The agent templates a ready card can launch (board:read), for the
@@ -494,6 +535,7 @@ function route(dirs) {
 }
 
 const DISPATCH_EVERY_MS = 60 * 1000;
+const MERGE_EVERY_MS = 60 * 1000;
 
 // Cards that entered ready go to the host once per card, marked by the
 // card's own history so a restart cannot double-dispatch. A card the owner
@@ -584,6 +626,9 @@ if (isMain || !process.argv[1]) {
   const dispatchTimer = setInterval(dispatchTick, DISPATCH_EVERY_MS);
   dispatchTimer.unref();
   dispatchTick();
+  // Done when the merge lands (0.13.0): asked every minute.
+  const mergeTimer = setInterval(() => { if (!storeError) mergeTick().catch(() => {}); }, MERGE_EVERY_MS);
+  mergeTimer.unref();
 }
 
 export { COLUMNS };

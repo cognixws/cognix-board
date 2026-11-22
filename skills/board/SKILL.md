@@ -27,7 +27,10 @@ another human, marked on every card you read.
    from the card. Whoever merges moves it on.
 6. Blocked: `move` to `blocked` with the reason. Do not sit idle without
    moving the card.
-7. Done: `move` to `done` with `reason: merge <revision>`. Only an
+7. Done: when the branch you linked lands, the Board moves the card to
+   Done itself, with the merge's revision. If it does not (a squash
+   merge, or work done in the workspace folder with no branch of its
+   own), `move` to `done` with `reason: merge <revision>`. Only an
    observed merge closes a card; your word alone never does.
 
 ## A board with controllers

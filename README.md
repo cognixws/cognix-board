@@ -9,7 +9,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 23, 0.12.0): `board` capability (9 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `picode-extension.json` | Manifest (apiVersion 24, 0.13.0): `board` capability (9 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
 | `execute.mjs` | The executor: hands each of the 7 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 8 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -82,6 +82,18 @@ opens an artifact in its viewer (door P, `artifact`), an address in the
 browser. The person removes a link from the card, with Undo. Fifty links
 at most per card. The decision table is in `docs/plans/board-cards.md`
 (C1) and `links.test.mjs`.
+
+## Done when the merge lands (0.13.0)
+
+Every minute the process asks COGNIX[WS] (`merge:read`) whether the branch
+of each card in Review landed in its workspace's target branch: the card's
+last branch link, else the branch of the holder's own folder. A card moves
+to Done, by the Board, with `merge <revision>` and the merge linked, only
+after the Board saw its branch not merged, so an empty branch or an old
+link never closes a card. An agent working in the workspace folder on the
+target branch has no branch of its own: a person moves its card. A squash
+merge is not seen. The decision table is in `docs/plans/board-cards.md`
+(C3) and `merge.test.mjs`.
 
 ## A checklist on a card (0.12.0)
 
