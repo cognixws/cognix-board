@@ -390,6 +390,17 @@ a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-dec
    across its edge or over the note field. */
 .bd-toast.is-over-panel { left: auto; right: 240px; transform: translateX(50%); bottom: 76px; max-width: 440px; }
 .bd-toast > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* Add file (0.14.0): one control and a line of how else; the card takes a
+   drop anywhere while a file is dragged over it. */
+.bd-attach { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
+.bd-attach .bd-btn { height: var(--pc-ctl-h); }
+.bd-attach-hint { font-size: 12px; color: var(--bd-muted); }
+/* A touch screen has no file drag: the button alone says how. */
+@media (hover: none) { .bd-attach-hint { display: none; } }
+.bd-lk.is-adding .bd-lk-title { color: var(--bd-muted); }
+.bd-lk.is-adding .bd-dot { margin: 0 4px 0 4px; animation: bd-pulse 1.2s ease-in-out infinite; }
+.bd-drawer.is-drop { outline: 2px dashed var(--pc-accent); outline-offset: -8px; }
+.bd-drawer.is-drop .bd-attach-hint { color: var(--pc-text); }
 .bd-d-compose { display: flex; gap: 8px; padding: 12px 20px; border-top: 1px solid var(--bd-line); flex: none; }
 .bd-input { height: var(--pc-ctl-h); flex: 1; min-width: 0; padding: 0 10px; border-radius: var(--pc-radius); border: 1px solid var(--pc-border-strong); background: var(--pc-elevated); outline-offset: 0; }
 .bd-input::placeholder { color: var(--bd-muted); opacity: 1; }
@@ -552,5 +563,5 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 @media (prefers-reduced-motion: reduce) {
   .bd-drawer { animation-name: bd-fade; }
   .bd-ghost { transform: none; }
-  .bd-state.is-run .bd-dot, .bd-sk { animation: none; }
+  .bd-state.is-run .bd-dot, .bd-lk.is-adding .bd-dot, .bd-sk { animation: none; }
 }

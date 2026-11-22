@@ -9,7 +9,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 24, 0.13.0): `board` capability (9 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request or the settings |
+| `picode-extension.json` | Manifest (apiVersion 25, 0.14.0): `board` capability (9 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
 | `execute.mjs` | The executor: hands each of the 7 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 8 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -82,6 +82,16 @@ opens an artifact in its viewer (door P, `artifact`), an address in the
 browser. The person removes a link from the card, with Undo. Fifty links
 at most per card. The decision table is in `docs/plans/board-cards.md`
 (C1) and `links.test.mjs`.
+
+## Files on a card (0.14.0)
+
+The person drops a screenshot, an image or a PDF on an open card, or picks
+it with **Add file**: the page hands it to COGNIX[WS] (door Q,
+`ui.attach`), which files it as the person's document artifact in the
+board's workspace, and the card links it. PDF, PNG, JPEG, GIF, WebP, SVG,
+Markdown, Mermaid and CSV, 16 MiB each, five at a time. Removing the link
+leaves the artifact in Artifacts. An agent does the same by publishing an
+artifact and linking it.
 
 ## Done when the merge lands (0.13.0)
 

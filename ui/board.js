@@ -46,6 +46,7 @@ const I = {
   link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+  image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   // Checklist (0.12.0): a box with a tick, for the steps on the card's face.
   steps: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
@@ -75,6 +76,9 @@ const pageState = await doors.use("state");
 // extension's settings. null on a host without the door; a row then says
 // where to go instead of offering a button.
 const places = await doors.use("places");
+// Door Q (0.14.0): a file the person drops or picks becomes a document
+// artifact of the board's workspace, and the card links it.
+const attach = await doors.use("attach");
 
 // What the person chose on this page, as opposed to D, what the store says.
 const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
@@ -521,7 +525,7 @@ function checklistHTML(c) {
 // the card has none.
 const LINK_ICON = { artifact: "doc", url: "out", branch: "branch", merge: "commit" };
 function linkMain(l) {
-  const glyph = icon(LINK_ICON[l.kind] || "link");
+  const glyph = icon(l.kind === "artifact" && /\.(png|jpe?g|gif|webp|svg)$/i.test(l.title || "") ? "image" : LINK_ICON[l.kind] || "link");
   const title = esc(l.title || l.ref);
   if (l.kind === "artifact" && places) return `<button class="bd-lk-main" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${glyph}<span class="bd-lk-title">${title}</span></button>`;
   if (l.kind === "url") return `<a class="bd-lk-main" href="${esc(l.ref)}" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">${title}</span></a>`;
@@ -529,11 +533,42 @@ function linkMain(l) {
   if (l.kind === "merge") return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">Merged as <span class="is-code">${esc(shortRev(l.ref))}</span></span></span>`;
   return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title ${l.kind === "artifact" ? "" : "is-code"}">${title}</span></span>`;
 }
+// Files the person adds: what the artifact store takes as a document, at
+// most 16 MiB each (the daemon checks again), five at a time.
+const ATTACH_EXT = /\.(pdf|png|jpe?g|gif|webp|svg|md|markdown|mmd|mermaid|csv)$/i;
+const ATTACH_MAX = 16 << 20, ATTACH_AT_ONCE = 5;
 function linksHTML(c) {
-  const list = linksOf(c);
-  if (!list.length) return "";
+  const list = linksOf(c), adding = (S.adding || []).filter((a) => a.card === c.id);
+  const canAdd = !!attach && !failed;
+  if (!list.length && !adding.length && !canAdd) return "";
   const rows = list.map((l, i) => `<li class="bd-lk">${linkMain(l)}<span class="bd-lk-meta">${esc(whoSaid(l.by))}${l.at ? ` · ${since(l.at)}` : ""}</span>${failed ? "" : `<button class="bd-btn is-icon is-quiet bd-lk-x" type="button" data-act="unlink" data-i="${i}" aria-label="Remove link ${esc(l.title || l.ref)}">${icon("x")}</button>`}</li>`).join("");
-  return `<div class="bd-d-sec"><p class="bd-d-label">Links</p><ul class="bd-links">${rows}</ul></div>`;
+  const wait = adding.map((a) => `<li class="bd-lk is-adding" aria-live="polite"><span class="bd-lk-main is-static"><span class="bd-dot" aria-hidden="true"></span><span class="bd-lk-title">Adding ${esc(a.name)}</span></span></li>`).join("");
+  const add = canAdd ? `<div class="bd-attach"><button class="bd-btn" type="button" data-act="attach">${icon("plus")}Add file</button><span class="bd-attach-hint">or drop a screenshot or PDF on the card</span><input type="file" id="bd-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.md,.csv"></div>` : "";
+  return `<div class="bd-d-sec"><p class="bd-d-label">${canAdd ? "Links and files" : "Links"}</p>${rows || wait ? `<ul class="bd-links">${rows}${wait}</ul>` : ""}${add}</div>`;
+}
+// Adds the files the person dropped or picked to a card: each becomes a
+// document artifact of the board's workspace (door Q), then a link. A row
+// says it is being added until the link is there.
+async function addFiles(cardId, list) {
+  const files = [...list];
+  if (!attach || !files.length) return;
+  // toast() only sets the notice: each one is drawn here.
+  if (files.length > ATTACH_AT_ONCE) { toast(`Adding the first ${ATTACH_AT_ONCE} files. Add the rest after.`); render(); }
+  for (const f of files.slice(0, ATTACH_AT_ONCE)) {
+    if (!ATTACH_EXT.test(f.name)) { toast(`${f.name} is not a PDF, an image, Markdown or CSV.`); render(); continue; }
+    if (f.size > ATTACH_MAX) { toast(`${f.name} is over 16 MiB.`); render(); continue; }
+    const row = { card: cardId, name: f.name };
+    S.adding = [...(S.adding || []), row]; render();
+    try {
+      const made = await attach.file(f, { workspace: S.boardId, title: f.name });
+      await call("/link", { board: S.boardId, card: cardId, kind: "artifact", ref: made.id });
+    } catch (e) {
+      toast(`${f.name} was not added: ${e.message}`); render();
+    } finally {
+      S.adding = (S.adding || []).filter((a) => a !== row);
+      await refresh(true);
+    }
+  }
 }
 // The open board's settings, in the side panel the card details use: the
 // board stays in view while the person decides. The GitHub credentials are
@@ -858,6 +893,7 @@ function act(name, el) {
     case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
     case "artifact": if (places && places.artifact) go(places.artifact(el.dataset.ref)); else toast("Open it in Artifacts."); break;
     case "unlink": unlink(S.open, Number(el.dataset.i)); break;
+    case "attach": { const inp = root.querySelector("#bd-file"); if (inp) inp.click(); break; }
     case "tick": {
       const sid = el.dataset.step, done = el.checked;
       checkStep(S.open, { step: sid, done }, (c) => { c.checklist = stepsOf(c).map((x) => (x.id === sid ? { ...x, done, doneBy: done ? "owner (page)" : undefined } : x)); });
@@ -932,6 +968,39 @@ root.addEventListener("click", (e) => {
   if ((S.keysOpen || S.move) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; render(); }
 });
 root.addEventListener("submit", (e) => { if (e.target.id === "bd-s-form") { e.preventDefault(); saveSettings(); } });
+// A file picked in Add file, or dropped anywhere on the open card.
+root.addEventListener("change", (e) => {
+  if (e.target.id === "bd-file" && S.open) { const files = e.target.files; addFiles(S.open, files); e.target.value = ""; }
+});
+const draggingFiles = (e) => !!attach && !!S.open && !failed && [...(e.dataTransfer?.types || [])].includes("Files");
+root.addEventListener("dragover", (e) => {
+  const d = e.target.closest?.(".bd-drawer");
+  if (!d || !draggingFiles(e)) return;
+  e.preventDefault();
+  e.dataTransfer.dropEffect = "copy";
+  d.classList.add("is-drop");
+});
+root.addEventListener("dragleave", (e) => {
+  const d = e.target.closest?.(".bd-drawer");
+  if (d && !d.contains(e.relatedTarget)) d.classList.remove("is-drop");
+});
+// A file dropped anywhere else on the page is taken and ignored: the
+// browser would open it in place of the page.
+document.addEventListener("dragover", (e) => {
+  if (![...(e.dataTransfer?.types || [])].includes("Files")) return;
+  e.preventDefault();
+  if (!e.target.closest?.(".bd-drawer") || !draggingFiles(e)) e.dataTransfer.dropEffect = "none";
+});
+document.addEventListener("drop", (e) => {
+  if ([...(e.dataTransfer?.types || [])].includes("Files") && !e.target.closest?.(".bd-drawer")) e.preventDefault();
+});
+root.addEventListener("drop", (e) => {
+  const d = e.target.closest?.(".bd-drawer");
+  if (!d || !draggingFiles(e)) return;
+  e.preventDefault();
+  d.classList.remove("is-drop");
+  addFiles(S.open, e.dataTransfer.files);
+});
 root.addEventListener("input", (e) => {
   if (e.target.id === "bd-q") { S.q = e.target.value; render(); }
   else if (e.target.id === "bd-note") S.note = e.target.value;
