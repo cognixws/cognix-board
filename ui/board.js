@@ -198,7 +198,7 @@ function stateOf(c) {
     if (!a.running) return { cls: "", word: "Not running" };
     return { cls: "", word: "Idle" };
   }
-  const live = c.column !== "done" ? liveOf(linkedOf(c)) : null;
+  const live = c.column === "doing" ? liveOf(linkedOf(c)) : null;
   if (live) return live;
   if (c.column === "doing") return { cls: "", word: "No agent yet" };
   if (c.column === "review") return { cls: "is-ask", word: "Ready for review", time: ago(c.updatedAt) };

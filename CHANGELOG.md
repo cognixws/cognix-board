@@ -14,7 +14,7 @@
 - **`list` with `detail: true`** returns each card's body and latest note, cut
   and bounded in size; imported text stays marked untrusted.
 - Tests: `follow.test.mjs`, `edit.test.mjs`; one `merge.test.mjs` row changed
-  (a card moved to Blocked stays watched now; Ready drops the watch).
+  (a card moved to Blocked stays watched now when it names a branch or agent; Ready drops the watch).
 
 ## 0.14.1
 

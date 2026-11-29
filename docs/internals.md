@@ -121,7 +121,7 @@ host nothing.
 The merge watch of 0.13.0 widened from Review to Doing, Review and
 Blocked. What is asked: the card's last branch link, else its last agent
 link (the host answers with that agent's own branch), else, in Review
-only, the agent holding it. A claim alone starts no watch in Doing, and
+only, the agent holding it. A claim alone starts no watch in Doing; in Doing and Blocked, on a board with controllers, only a link a controller or the person added counts (any agent may link, so an outside agent's link must not close a card); two cards linked to one agent move on the same merge; and
 the rule that protects every move stays: a card moves only after the Board
 saw its branch not merged. The page shows a linked agent's live state on
 the card and in its links (Working, Answered, Needs you, Stopped) from

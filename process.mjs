@@ -215,7 +215,7 @@ export function findAgent(list, ref) {
   const want = String(ref ?? "").trim();
   const byId = list.find((a) => a.id === want);
   if (byId) return { id: byId.id, name: byId.name || byId.id };
-  const hits = list.filter((a) => String(a.name ?? "").trim().toLowerCase() === want.toLowerCase() && want);
+  const hits = list.filter((a) => want && String(a.name ?? "").trim() === want);
   if (hits.length > 1) return { ambiguous: hits.map((a) => `${a.name} (${a.id})`) };
   return hits[0] ? { id: hits[0].id, name: hits[0].name } : null;
 }
@@ -240,7 +240,7 @@ export async function mergeTick(dir = dataDir, read = hostMergeRead, now = () =>
   let dropped = false;
   for (const [key, board] of Object.entries(store.boards ?? {})) {
     for (const [ck, card] of Object.entries(board.cards ?? {})) {
-      if (dropMergeWatch(card)) dropped = true;
+      if (dropMergeWatch(card, board)) dropped = true;
       const q = mergeQuestion(board, card);
       if (q) asks.push({ key, ck, q });
     }

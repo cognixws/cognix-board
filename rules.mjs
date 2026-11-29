@@ -320,7 +320,13 @@ function stepAt(card, step) {
 export const MERGE_WATCH = ["doing", "review", "blocked"];
 export function mergeQuestion(board, card) {
   if (!MERGE_WATCH.includes(card.column)) return null;
-  const links = linksOf(card);
+  // In Doing and Blocked a link stands for the work only when someone who
+  // controls the board put it there (or the person): on a board with
+  // controllers, any agent may link, so an outside agent's link must not
+  // close a card a controller would move.
+  const controllers = boardSettings(board).controllers;
+  const trusted = (l) => card.column === "review" || !controllers.length || controllers.includes(l.by) || l.by === "owner (page)" || l.by === "board";
+  const links = linksOf(card).filter(trusted);
   const branch = links.filter((l) => l.kind === "branch").at(-1)?.ref;
   const tip = card.mergeWatch?.tip || "";
   if (branch) return { workspace: board.workspace || board.id, branch, tip, key: "branch:" + branch };
@@ -367,8 +373,14 @@ export function applyMerge(card, q, answer, now) {
 }
 
 // A card that left the watched columns stops being watched.
-export function dropMergeWatch(card) {
-  if (MERGE_WATCH.includes(card.column) || !card.mergeWatch) return false;
+// It also stops when the card is no longer asked about the same thing (a
+// holder-only watch in Review, then the card goes back to Doing): evidence
+// gathered before that must not count when it returns.
+export function dropMergeWatch(card, board) {
+  if (!card.mergeWatch) return false;
+  const q = board ? mergeQuestion(board, card) : null;
+  if (q && q.key === card.mergeWatch.key) return false;
+  if (!board && MERGE_WATCH.includes(card.column)) return false;
   delete card.mergeWatch;
   return true;
 }

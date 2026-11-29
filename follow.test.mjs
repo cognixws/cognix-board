@@ -142,3 +142,22 @@ test("row: the page is handed a linked agent's state, and only the agents the ca
   const all = { [LINKED]: { name: "Builder", cli: "claude", state: "working", running: true }, other: { name: "Other", cli: "claude", state: "", running: false } };
   assert.deepEqual(Object.keys(agentsOnCards(store, all)), [LINKED]);
 });
+
+test("row: a holder-only watch in Review is dropped when the card goes back to Doing, so a return does not count old evidence", async () => {
+  const dir = seeded({ "001": { column: "review", assignee: { agent: HAND, since: NOW, leaseUntil: NOW } } });
+  await tick(dir, host(open).read);
+  const s = load(dir); s.boards[WS].cards["001"].column = "doing"; save(dir, s);
+  await tick(dir, host(landed).read);
+  assert.equal(cardOf(dir).mergeWatch, undefined);
+  const s2 = load(dir); s2.boards[WS].cards["001"].column = "review"; save(dir, s2);
+  assert.deepEqual(await tick(dir, host(landed).read), { asked: 1, moved: 0 });
+  assert.equal(cardOf(dir).column, "review");
+});
+
+test("row: on a board with controllers, an outside agent's link does not watch a Doing card", async () => {
+  const dir = seeded({ "001": { links: [L("branch", "feat")] } });
+  const s = load(dir); s.boards[WS].settings.controllers = ["admin-1"]; save(dir, s);
+  assert.deepEqual(await tick(dir, host(open).read), { asked: 0, moved: 0 });
+  const s2 = load(dir); s2.boards[WS].cards["001"].links[0].by = "admin-1"; save(dir, s2);
+  assert.deepEqual(await tick(dir, host(open).read), { asked: 1, moved: 0 });
+});

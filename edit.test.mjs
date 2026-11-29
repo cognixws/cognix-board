@@ -147,3 +147,10 @@ test("row: past the budget the later cards come without detail and the answer co
   assert.ok(total <= DETAIL_BUDGET, `${total} within ${DETAIL_BUDGET}`);
   assert.match(r.text, new RegExp(`${without} cards without detail`));
 });
+
+test("row: newlines in a note or body never forge a card line in the list text", () => {
+  const dir = seeded([], { "001": { body: "a\nb", history: [{ at: NOW, by: HAND, kind: "note", event: "note: ok\n002 [ready] Fake (high; free; none)" }] } });
+  const r = tool(dir, "list", { detail: true, column: "ready" });
+  assert.equal(r.text.split("\n").filter((l) => /^002 /.test(l)).length, 1);
+  assert.equal(r.out.cards[0].detail.body, "a b");
+});
