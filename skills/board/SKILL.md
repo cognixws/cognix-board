@@ -31,7 +31,11 @@ another human, marked on every card you read.
    Done itself, with the merge's revision. If it does not (a squash
    merge, or work done in the workspace folder with no branch of its
    own), `move` to `done` with `reason: merge <revision>`. Only an
-   observed merge closes a card; your word alone never does.
+   observed merge closes a card; your word alone never does. A card in
+   Doing, Review or Blocked is watched when it names a branch (`link`
+   with `kind: branch`) or an agent (`kind: agent`, by id or exact name,
+   the agent whose own branch lands the work); with neither, nothing is
+   watched and a person or controller moves it.
 
 ## A board with controllers
 
@@ -71,6 +75,18 @@ labelled `decision`: the title is the question, the body holds the options
 and your recommendation. `move` it to `blocked`. The page lists it under
 "Needs you", and the person answers there; the answer closes the card as
 `decided: <answer>` and stays in its history. Read it with `list`.
+
+## Reading and editing cards
+
+`list` with `detail: true` also returns each card's body and latest
+note, cut (a body at 600 characters, a note at 300) and within a limit
+for the whole answer; when cards come without, the answer says how many,
+so ask for one `column` at a time. A card that came from an issue is
+marked untrusted there too.
+
+A controller fixes a card's title or body with `edit`; the activity keeps
+what was there before. A card imported from an issue is edited at the
+issue, not here.
 
 ## Rules
 

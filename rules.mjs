@@ -6,6 +6,7 @@
 // The store itself lives in the extension's database (store.mjs, 0.10.0).
 export { load, save, kindOf } from "./store.mjs";
 
+export const TITLE_MAX = 200, BODY_MAX = 8000, BODY_KEEP = 2000;
 export const COLUMNS = ["backlog", "ready", "doing", "review", "blocked", "done"];
 export const MERGE_RE = /^merge\s+\S+/;
 // A card labelled decision is a question the person owes an answer to: it
@@ -18,8 +19,8 @@ export const isDecision = (card) => (card.labels ?? []).includes("decision");
 // tool cannot look one up). Empty means every agent, as before the setting
 // existed. Only a caller that passes the list is held to it: the tools do,
 // the page's process does not, so the person is never restricted.
-export const CONTROL_TOOLS = ["create", "move", "claim", "release", "check"];
-const ASK = { create: "create the card", move: "move the card", claim: "put the card in Doing", release: "return the card to Ready", check: "change its checklist" };
+export const CONTROL_TOOLS = ["create", "move", "claim", "release", "check", "edit"];
+const ASK = { create: "create the card", move: "move the card", claim: "put the card in Doing", release: "return the card to Ready", check: "change its checklist", edit: "edit the card" };
 
 export function parseControllers(value) {
   return [...new Set(String(value ?? "").split(/[\s,;]+/).filter(Boolean))];
@@ -260,14 +261,15 @@ function requireCard(store, args, who) {
 // revision, a web address. Any agent may add one, as any agent may write a
 // note; a link is removed by the person, by an agent that controls the
 // board, or by the agent that added it.
-export const LINK_KINDS = ["artifact", "branch", "merge", "url"];
+export const LINK_KINDS = ["agent", "artifact", "branch", "merge", "url"];
 export const LINKS_MAX = 50;
 const LINK_REF = {
+  agent: /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,119}$/,
   artifact: /^[A-Za-z0-9][A-Za-z0-9_-]{0,119}$/,
   branch: /^(?!\/|.*\.\.|.*\/\/|.*\/$|.*\.lock$)[A-Za-z0-9._\/-]{1,200}$/,
   merge: /^[0-9a-f]{7,40}$/i,
 };
-const KIND_WORD = { artifact: "an artifact id", branch: "a branch name", merge: "a commit (7 to 40 hex characters)", url: "an http or https address" };
+const KIND_WORD = { agent: "an agent id", artifact: "an artifact id", branch: "a branch name", merge: "a commit (7 to 40 hex characters)", url: "an http or https address" };
 export function linkRef(kind, ref) {
   const r = String(ref ?? "").trim();
   if (!LINK_KINDS.includes(kind)) throw new Error(`A link is one of ${LINK_KINDS.join(", ")}.`);
@@ -310,12 +312,21 @@ function stepAt(card, step) {
 // folder). A card moves only after the Board saw its branch not merged, so a
 // branch with no work of its own, or a link to an old branch, never closes a
 // card. The table is in docs/plans/board-cards.md (C3).
+// Which cards are watched (0.15.0): the ones whose work is under way. A
+// card in Review is asked about by its last branch link, else its linked
+// agent, else the agent holding it; one in Doing or Blocked only by what
+// the card names (a branch link, else a linked agent), never by its holder,
+// so a claim alone starts no watch.
+export const MERGE_WATCH = ["doing", "review", "blocked"];
 export function mergeQuestion(board, card) {
-  if (card.column !== "review") return null;
-  const branch = linksOf(card).filter((l) => l.kind === "branch").at(-1)?.ref;
+  if (!MERGE_WATCH.includes(card.column)) return null;
+  const links = linksOf(card);
+  const branch = links.filter((l) => l.kind === "branch").at(-1)?.ref;
   const tip = card.mergeWatch?.tip || "";
   if (branch) return { workspace: board.workspace || board.id, branch, tip, key: "branch:" + branch };
-  if (card.assignee?.agent) return { agentId: card.assignee.agent, tip, key: "agent:" + card.assignee.agent };
+  const linked = links.filter((l) => l.kind === "agent").at(-1)?.ref;
+  if (linked) return { agentId: linked, tip, key: "agent:" + linked };
+  if (card.column === "review" && card.assignee?.agent) return { agentId: card.assignee.agent, tip, key: "agent:" + card.assignee.agent };
   return null;
 }
 
@@ -324,7 +335,7 @@ export function mergeQuestion(board, card) {
 // (to Done, by the Board, with the revision that landed it), "none" (no
 // branch of its own to watch), "same" (nothing changed).
 export function applyMerge(card, q, answer, now) {
-  if (!answer || card.column !== "review") return "same";
+  if (!answer || !MERGE_WATCH.includes(card.column)) return "same";
   if (!answer.branch) {
     if (!card.mergeWatch) return "same";
     delete card.mergeWatch;
@@ -355,9 +366,9 @@ export function applyMerge(card, q, answer, now) {
   return "moved";
 }
 
-// A card that left Review stops being watched.
+// A card that left the watched columns stops being watched.
 export function dropMergeWatch(card) {
-  if (card.column === "review" || !card.mergeWatch) return false;
+  if (MERGE_WATCH.includes(card.column) || !card.mergeWatch) return false;
   delete card.mergeWatch;
   return true;
 }
@@ -457,7 +468,14 @@ export const ops = {
     const { agent, now } = who;
     const { board, card } = requireCard(store, args, who);
     const kind = String(args.kind ?? "");
-    const ref = linkRef(kind, args.ref);
+    // An agent is named by id or by name; the process resolved it, and the
+    // link keeps the id.
+    let ref;
+    if (kind === "agent" && !args.remove) {
+      if (found?.ambiguous) throw new Error(`More than one agent is named ${args.ref}: ${found.ambiguous.join(", ")}. Link it by id.`);
+      if (!found?.id) throw new Error(`There is no agent ${args.ref} the Board can read. Name it by id or by its exact name.`);
+      ref = linkRef(kind, found.id);
+    } else ref = linkRef(kind, args.ref);
     const links = linksOf(card);
     const at = links.findIndex((l) => l.kind === kind && l.ref === ref);
     if (args.remove) {
@@ -473,6 +491,7 @@ export const ops = {
       return card;
     }
     let title = String(args.title ?? "").trim().slice(0, 200);
+    if (kind === "agent") title = String(found.name || ref).slice(0, 200);
     if (kind === "artifact") {
       if (!found) throw new Error(`There is no artifact ${ref} the Board can read. It may not exist, or it belongs to a workspace the Board is off in.`);
       if (found.archived) throw new Error(`Artifact ${ref} is archived. Restore it in Artifacts before you link it.`);
@@ -532,6 +551,38 @@ export const ops = {
     card.checklist = steps;
     card.updatedAt = now;
     log(done ? "ticked" : "unticked", s.text, { step: s.id });
+    return card;
+  },
+
+  // Edits a card's title and/or body (0.15.0). Controllers only, like move;
+  // the person on the page is not held to the list. A card that came from
+  // an outside source is edited at that source: its text is refreshed from
+  // there, and editing it here would also pass imported text off as ours.
+  // The activity keeps what was there before.
+  edit(store, args, who) {
+    const { agent, now } = who;
+    control("edit", who, boardOf(store, args.board, who?.workspace).board);
+    const { card } = requireCard(store, args, who);
+    const hasTitle = args.title !== undefined && args.title !== null, hasBody = args.body !== undefined && args.body !== null;
+    if (!hasTitle && !hasBody) throw new Error("Pass a new title, a new body, or both.");
+    if (card.source) throw new Error(`${card.id} came from ${card.source}; edit it there. Its text is read from the source again, and agents read it as untrusted.`);
+    const change = {}, was = {};
+    if (hasTitle) {
+      const title = String(args.title).replace(/\s+/g, " ").trim();
+      if (!title || title.length > TITLE_MAX) throw new Error(`A title is 1 to ${TITLE_MAX} characters.`);
+      if (title !== card.title) { was.title = card.title; change.title = title; }
+    }
+    if (hasBody) {
+      const body = String(args.body);
+      if (body.length > BODY_MAX) throw new Error(`A body is at most ${BODY_MAX} characters.`);
+      if (body !== (card.body ?? "")) { was.body = String(card.body ?? "").slice(0, BODY_KEEP); change.body = body; }
+    }
+    if (!Object.keys(change).length) return card; // already so: nothing to record
+    const fields = Object.keys(change);
+    const what = fields.map((f) => (f === "title" ? `title (was "${was.title.slice(0, 80)}")` : `body (was ${String(card.body ?? "").length} characters)`)).join(" and ");
+    Object.assign(card, change);
+    card.updatedAt = now;
+    card.history.push({ at: now, by: agent, kind: "edit", event: `edited ${what}`, fields, was, ...(was.body !== undefined && String(was.body).length >= BODY_KEEP ? { wasCut: true } : {}) });
     return card;
   },
 

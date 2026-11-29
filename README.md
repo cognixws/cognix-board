@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.14.1 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
+Version 0.15.0 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -33,18 +33,21 @@ Agents get the `board` tools in the workspaces where the Board is on:
 
 | Tool | Does |
 |---|---|
-| `list`, `next` | Read a board's cards; take the first ready card with no blockers |
+| `list`, `next` | Read a board's cards (`detail: true` adds each body and latest note, cut to a size limit); take the first ready card with no blockers |
 | `claim`, `release` | Hold a card for a while (a lease the holder renews), or give it back |
 | `move` | Move a card between stages; Done needs the merge that closed it |
+| `edit` | Change a card's title and body, with what was there kept in its activity (not on cards imported from an issue) |
 | `comment` | Write a note on a card |
 | `create` | Add a card (once per outside source, such as an issue) |
-| `link` | Link what the work produced: an artifact, a branch, a merge, an address |
+| `link` | Link what the work produced or who is doing it: an artifact, a branch, a merge, an address, an agent (by id or name) |
 | `check` | Keep the card's checklist: add steps, tick them, remove them |
 
 A board can name the agents that control its cards; every other agent reads
 and writes notes. Text imported from issues reaches agents marked untrusted,
-never as an instruction. A card in Review moves to Done by itself when
-COGNIX[WS] sees its branch merged.
+never as an instruction. A card in Doing, Review or Blocked that is linked
+to a branch (or to an agent, whose own branch is then watched) moves to
+Done by itself when COGNIX[WS] sees that branch merged, and the card shows
+the linked agent's live state: working, answered, needs you or stopped.
 
 ## Permissions and why
 
@@ -54,7 +57,7 @@ COGNIX[WS] sees its branch merged.
 | `board:write` | Ask COGNIX[WS] to launch that agent; with "Dispatch without asking" off (the default) it files an Inbox approval instead |
 | `inbox:write` | Put those approvals and the Board's questions in your Inbox |
 | `workspaces:read` | Give each workspace its board and name it |
-| `agents:read` | Show a card's agent by name, CLI and state |
+| `agents:read` | Show a card's agent, or the agent a card is linked to, by name, CLI and state; resolve an agent link by id or name |
 | `artifacts:read` | Check an artifact exists before a card links it, and keep its title |
 | `merge:read` | See whether a card's branch merged, to move it to Done |
 
@@ -76,7 +79,7 @@ package is replaced.
 ## Development
 
 ```sh
-npm test    # store, rules, GitHub, links, checklist and merge suites
+npm test    # store, rules, GitHub, links, checklist, merge, follow and edit suites
 ```
 
 How it is built — the store, the process, the rules and each version's

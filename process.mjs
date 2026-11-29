@@ -16,7 +16,7 @@ import {
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
-import { runTool, artifactToRead } from "./tools.mjs";
+import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
 const port = Number(process.env.PICODE_EXT_PORT ?? 0);
@@ -201,6 +201,25 @@ export async function hostArtifact(id) {
   }
 }
 
+// One agent a link names, by id or by exact name (agents:read), asked fresh:
+// { id, name }, { ambiguous: [names] } when several carry that name, or null
+// when none does. The host away throws: the call then says the agent could
+// not be checked.
+export async function hostAgentFind(ref) {
+  if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) throw new Error("COGNIX[WS] could not be asked about that agent");
+  let list;
+  try { list = (await hostCall("/api/ext/v1/agents")).agents ?? []; } catch { throw new Error("COGNIX[WS] could not be asked about that agent"); }
+  return findAgent(list, ref);
+}
+export function findAgent(list, ref) {
+  const want = String(ref ?? "").trim();
+  const byId = list.find((a) => a.id === want);
+  if (byId) return { id: byId.id, name: byId.name || byId.id };
+  const hits = list.filter((a) => String(a.name ?? "").trim().toLowerCase() === want.toLowerCase() && want);
+  if (hits.length > 1) return { ambiguous: hits.map((a) => `${a.name} (${a.id})`) };
+  return hits[0] ? { id: hits[0].id, name: hits[0].name } : null;
+}
+
 // Whether a branch landed (merge:read): the host's answer, or null when it
 // could not say (away, an older host, a workspace the Board is off in).
 export async function hostMergeRead(q) {
@@ -249,7 +268,7 @@ async function hostTemplates() {
   try { return (await hostCall("/api/ext/v1/agents/templates")).templates ?? []; } catch { return null; }
 }
 
-const anyHeld = (store) => Object.values(store.boards ?? {}).some((b) => Object.values(b.cards ?? {}).some((c) => c.assignee));
+const anyHeld = (store) => Object.values(store.boards ?? {}).some((b) => Object.values(b.cards ?? {}).some((c) => c.assignee || (c.links ?? []).some((l) => l.kind === "agent")));
 
 async function hostAgents(store) {
   if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return null;
@@ -272,7 +291,7 @@ export function agentsOnCards(store, all) {
   for (const board of Object.values(store.boards ?? {})) {
     for (const id of boardSettings(board).controllers) if (all[id]) out[id] = all[id];
     for (const card of Object.values(board.cards ?? {})) {
-      const ids = [card.assignee?.agent, ...(card.history ?? []).map((h) => h.by)];
+      const ids = [card.assignee?.agent, ...(card.links ?? []).filter((l) => l.kind === "agent").map((l) => l.ref), ...(card.history ?? []).map((h) => h.by)];
       for (const id of ids) if (id && all[id]) out[id] = all[id];
     }
   }
@@ -381,7 +400,7 @@ function readBody(req) {
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, token: deps.token ?? (() => hasToken) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, agentFind: deps.agentFind ?? hostAgentFind, token: deps.token ?? (() => hasToken) };
   const handle = route(dirs);
   // The store throws when its database cannot be read (load never answers
   // an empty board for one it could not read): the caller gets the reason.
@@ -409,8 +428,11 @@ function route(dirs) {
         const want = artifactToRead(call);
         const found = want ? await dirs.artifact(want).catch(() => ({ unknown: true })) : null;
         if (found?.unknown) { json(res, 200, { content: [{ type: "text", text: `The Board could not check artifact ${want} with COGNIX[WS] just now, so nothing was linked. Try again in a moment.` }], isError: true }); return; }
+        const wantAgent = agentToRead(call);
+        const agent = wantAgent ? await dirs.agentFind(wantAgent).catch(() => ({ unknown: true })) : null;
+        if (agent?.unknown) { json(res, 200, { content: [{ type: "text", text: `The Board could not check agent ${wantAgent} with COGNIX[WS] just now, so nothing was linked. Try again in a moment.` }], isError: true }); return; }
         const store = load(dirs.dataDir);
-        const { result, write } = runTool(store, call, undefined, found);
+        const { result, write } = runTool(store, call, undefined, found ?? agent);
         if (write) save(dirs.dataDir, store);
         json(res, 200, result);
       } catch (e) {
@@ -470,6 +492,10 @@ function route(dirs) {
       if (url.pathname === "/link" && args.kind === "artifact") {
         found = await dirs.artifact(String(args.ref)).catch(() => ({ unknown: true }));
         if (found?.unknown) { json(res, 400, { error: "The Board could not check that artifact just now. Try again in a moment." }); return; }
+      }
+      if (url.pathname === "/link" && args.kind === "agent") {
+        found = await dirs.agentFind(String(args.ref)).catch(() => ({ unknown: true }));
+        if (found?.unknown) { json(res, 400, { error: "The Board could not check that agent just now. Try again in a moment." }); return; }
       }
       try {
         const now = new Date().toISOString();

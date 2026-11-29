@@ -99,6 +99,7 @@ export function kindOf(event) {
   if (e.startsWith("dispatch:")) return "dispatch";
   if (e === "closed upstream" || e === "reopened upstream") return "upstream";
   if (e.startsWith("renumbered from ")) return "renumbered";
+  if (e.startsWith("edited ")) return "edit";
   if (e.startsWith("linked ")) return "link";
   if (e.startsWith("unlinked ")) return "unlink";
   if (/^(added|ticked|unticked|removed) step: /.test(e)) return "check";
