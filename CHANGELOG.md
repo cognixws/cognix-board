@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.15.1 (apiVersion 25, unchanged)
+
+- 0.15.0 could not be installed: the board capability's description was 303 characters, over the daemon's 300. Shortened, and `manifest.test.mjs` now checks the manifest against the daemon's limits.
+
 ## 0.15.0 (apiVersion 25, unchanged)
 
 - **Links that follow the work.** `link` takes `kind: agent` (an agent by id

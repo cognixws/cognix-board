@@ -1,0 +1,22 @@
+// The daemon refuses a manifest past its limits (picode internal/extensions:
+// maxName 80, maxDescription 300 per capability, 32 tools, a tool's
+// description 1000). 0.15.0 shipped a 303-character capability description
+// and could not be installed; this pins the limits here.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+
+const m = JSON.parse(readFileSync(new URL("./picode-extension.json", import.meta.url)));
+
+test("the manifest stays inside the daemon's limits", () => {
+  const caps = m.agent?.capabilities || [];
+  assert.ok(caps.length >= 1 && caps.length <= 16, "1–16 capabilities");
+  const ids = new Set();
+  for (const c of caps) {
+    assert.ok(!ids.has(c.id), `duplicate capability ${c.id}`); ids.add(c.id);
+    assert.ok(c.label?.trim() && c.label.length <= 80, `${c.id}: label 1–80`);
+    assert.ok(c.description.length <= 300, `${c.id}: description ${c.description.length} > 300`);
+    assert.ok(c.tools.length >= 1 && c.tools.length <= 32, `${c.id}: 1–32 tools`);
+    for (const t of c.tools) assert.ok(t.description?.trim() && t.description.length <= 1000, `${c.id}.${t.id}: description ${t.description?.length} > 1000`);
+  }
+});
