@@ -5,15 +5,20 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.15.0 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
+Version 0.16.0 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
 
-- **One board per workspace**, six stages: Backlog, Ready, Doing, Review,
-  Blocked, Done. What needs you sits on top.
-- **Cards** show their state, the latest note, the agent holding them and
-  the time left on that agent's claim. Open a card for its notes, links,
+- **One board per workspace**, six stages in four tracks: the queue (Ready
+  over Backlog), Doing (the widest), what waits (Review over Blocked) and the
+  latest of Done. What needs you sits on top, three rows at a time.
+- **One state language**, the app sidebar's: every state is a shape and a
+  word (Working, Asking you, Your review, Decide, Idle, Stopped, Blocked by,
+  No agent), never colour alone. Doing reads by attention, and its cards no
+  agent holds are one group with **Link an agent**.
+- **Cards** show their state, the latest note while the agent works, who has
+  them and the time left on the claim. Open a card for its notes, links,
   checklist and activity.
 - **Drag a card** to move it, with Undo. A List view shows the same cards as
   lines grouped by stage.

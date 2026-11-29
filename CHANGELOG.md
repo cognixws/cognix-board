@@ -1,5 +1,42 @@
 # Changelog
 
+## 0.16.0 (apiVersion 25, unchanged)
+
+The page, rebuilt on the UX study the owner accepted (D1–D10 of
+`docs/ux-study/proposal.md`; D11, the page tokens, is a core proposal).
+Nothing in the store, the tools or the process changed.
+
+- **Four tracks, not six lanes sized by card count (D1).** Ready over a
+  compact Backlog list ("Open all N in List"), Doing the widest (two card columns
+  once it is about 480 px wide), Review over Blocked, and a narrow Done of the six latest rows with
+  "N this week" and "Show all" (under Review and Blocked when the page is
+  under 1000 px). Empty lanes stay open and never fold (D9).
+- **WIP in words (D2):** the Doing head reads "3 agents · limit 2" (the claims
+  the rule counts) and turns into an amber pill over the limit.
+- **One state language, the app sidebar's (D3, D4):** a shape and a word for
+  every state, colour third. Working is the braille spinner in accent ink;
+  Asking you, Your review, Decide, Your OK and Claim expired are amber pills
+  with their own icon; Idle (pause), Stopped (square), Blocked by (slashed
+  circle, red word), No agent (dashed person). "Answered", "Not running",
+  "Ready for review" and "Waiting for your decision" are gone.
+- **Doing by attention (D5):** Needs you, then the cards no agent holds or
+  names as one group of lines with **Link an agent** (a popover that links an
+  agent by name or id through the existing `/link`), then Working, then Idle
+  or stopped. A linked agent that asks for the person now shows in Needs you.
+- **Priority chevrons (D6)** replace the signal bars: High ⇈, Low ⌄ muted,
+  Medium nothing.
+- **Card anatomy (D7):** a state row only while work is in flight, the title
+  on two lines, the agent's latest note only while it works (a blocked card
+  says what it waits for), then who has it or its first label, steps, links
+  and the claim's time left in words (no ring).
+- **Needs you shows three rows (D8)**, then "Show all N".
+- The empty board and the read error say a title, one sentence, one action.
+- The List view uses the same states and chevrons, and lists Doing by attention.
+- Derived ink and tint tones are mixed from `--pc-*` until D11 lands. `audit.js`
+  of the study: 0 contrast failures on the page in both themes at 1440 and 390.
+- Tests: `view.test.mjs` (state mapping, attention order, WIP words, priority,
+  empty lines, Needs you and Done caps).
+
 ## 0.15.1 (apiVersion 25, unchanged)
 
 - 0.15.0 could not be installed: the board capability's description was 303 characters, over the daemon's 300. Shortened, and `manifest.test.mjs` now checks the manifest against the daemon's limits.

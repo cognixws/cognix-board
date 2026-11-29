@@ -1,0 +1,162 @@
+// What a card says (Board 0.16.0, docs/ux-study/proposal.md D2–D9), as pure
+// functions of the store's answer. board.js draws them; view.test.mjs checks
+// them in Node. A classic script on purpose: the page loads it before
+// board.js and finds it as window.BoardView, a test imports it for the
+// globalThis.BoardView it sets.
+(function (g) {
+"use strict";
+const MIN = 60e3, HOUR = 36e5, DAY = 864e5, WEEK = 7 * DAY;
+
+function rel(ms) { return ms < MIN ? "now" : ms < HOUR ? Math.round(ms / MIN) + " min" : ms < DAY ? Math.round(ms / HOUR) + " h" : Math.round(ms / DAY) + " d"; }
+const since = (t, now) => rel(Math.max(0, now - Date.parse(t)));
+const ago = (t, now) => { const r = since(t, now); return r === "now" ? "just now" : r + " ago"; };
+const history = (c) => c.history || [];
+const labels = (c) => c.labels || [];
+const linksOf = (c) => (Array.isArray(c.links) ? c.links : []);
+const leaseOK = (c, now) => !!c.assignee && Date.parse(c.assignee.leaseUntil) > now;
+const isDecision = (c) => labels(c).includes("decision");
+const dispatchPending = (c) => c.column === "ready" && history(c).some((h) => String(h.event).startsWith("dispatch: filed"));
+const linkedRef = (c) => { const l = linksOf(c).filter((x) => x.kind === "agent").at(-1); return l ? l.ref : null; };
+const liveNote = (c) => { const n = [...history(c)].reverse().find((h) => String(h.event).startsWith("note: ")); return n ? n.event.slice(6) : null; };
+
+// One state language, the app sidebar's (D3, D4). Each state has a shape
+// (icon) and a word; k is the colour family: run (accent spinner), ask
+// (amber pill: waits for the person), quiet and stop (grey), block (red
+// word), none (no agent), held (an agent the page cannot see right now).
+// group is the attention order in Doing (D5).
+const GROUPS = ["Needs you", "No agent", "Working", "Idle or stopped", "State unknown"];
+const S = {
+  expired: (time) => ({ k: "ask", icon: "hour", word: "Claim expired", time, group: 0 }),
+  asking: () => ({ k: "ask", icon: "ask", word: "Asking you", group: 0 }),
+  working: (time) => ({ k: "run", icon: "", word: "Working", time, group: 2 }),
+  idle: () => ({ k: "quiet", icon: "pause", word: "Idle", group: 3 }),
+  stopped: () => ({ k: "stop", icon: "stop", word: "Stopped", group: 3 }),
+  removed: () => ({ k: "stop", icon: "stop", word: "Agent removed", group: 3 }),
+  claimed: () => ({ k: "held", icon: "user", word: "Claimed", group: 4 }),
+  linked: () => ({ k: "held", icon: "user", word: "Linked", group: 4 }),
+  none: () => ({ k: "none", icon: "noagent", word: "No agent", group: 1 }),
+  review: (time) => ({ k: "ask", icon: "eye", word: "Your review", time }),
+  decide: (time) => ({ k: "ask", icon: "split", word: "Decide", time }),
+  ok: (time) => ({ k: "ask", icon: "ok", word: "Your OK", time }),
+  blocked: (by) => ({ k: "block", icon: "ban", word: by ? "Blocked by" : "Blocked", time: by || "", code: !!by }),
+};
+
+// An agent's live state in those words, or null when the page cannot know
+// it (the host away, or an id it does not list).
+function liveState(a, failed) {
+  if (!a || !a.known || failed) return null;
+  if (a.state === "needs-you") return S.asking();
+  if (a.state === "working" || a.state === "compacting") return S.working();
+  if (!a.running) return S.stopped();
+  return S.idle();
+}
+
+// ctx: { now, failed, hostKnows (the host answered the agents join),
+//        agent(id) → { known, state, running }, byId(id) → card, label(card) }
+function stateOf(c, ctx) {
+  const now = ctx.now;
+  if (c.column === "doing" && c.assignee) {
+    if (!leaseOK(c, now)) return S.expired(ago(c.assignee.leaseUntil, now));
+    const a = ctx.agent(c.assignee.agent);
+    if (!ctx.failed && ctx.hostKnows && !a.known) return S.removed();
+    if (ctx.failed || !a.known) return S.claimed();
+    const s = liveState(a, false);
+    if (s.word === "Working") s.time = since(c.assignee.since, now);
+    return s;
+  }
+  if (c.column === "doing") {
+    const ref = linkedRef(c);
+    if (!ref) return S.none();
+    const a = ctx.agent(ref);
+    if (!ctx.failed && ctx.hostKnows && !a.known) return S.removed();
+    return liveState(a, ctx.failed) || S.linked();
+  }
+  if (c.column === "review") return S.review(since(c.updatedAt, now));
+  if (c.column === "blocked") {
+    if (isDecision(c)) return S.decide(since(c.updatedAt, now));
+    const b = (c.blockedBy || [])[0], bc = b ? ctx.byId(b) : null;
+    return S.blocked(b ? (bc ? ctx.label(bc) : b) : "");
+  }
+  if (dispatchPending(c)) return S.ok(since(c.updatedAt, now));
+  return null;
+}
+
+// The agent's latest note shows on the card only while it works; a blocked
+// card says what it waits for (D7).
+function cardNote(c, s, ctx) {
+  if (!s) return null;
+  if (c.column === "doing" && s.k === "run") return liveNote(c);
+  if (c.column === "blocked" && s.k === "block") {
+    const n = liveNote(c);
+    if (n) return n;
+    const b = (c.blockedBy || [])[0], bc = b ? ctx.byId(b) : null;
+    return bc ? "Waits for: " + bc.title : null;
+  }
+  return null;
+}
+
+// Doing sorted by attention (D5): what needs the person, then the cards no
+// agent has (one group, one action), then work under way, then the quiet.
+// Within a group, priority then id, as in every lane.
+const prank = { high: 0, medium: 1, low: 2 };
+const byPriority = (a, b) => (prank[a.priority] ?? 1) - (prank[b.priority] ?? 1) || String(a.id).localeCompare(String(b.id));
+function attention(list, ctx) {
+  const by = new Map();
+  for (const c of list) { const s = stateOf(c, ctx), gi = s ? s.group ?? 3 : 3; if (!by.has(gi)) by.set(gi, []); by.get(gi).push(c); }
+  return [...by.keys()].sort((x, y) => x - y).map((gi) => ({ group: gi, name: GROUPS[gi], cards: by.get(gi).sort(byPriority) }));
+}
+
+// The WIP limit counts agents, not cards (D2): the Doing cards an agent
+// holds now, which is what rules.mjs counts when it refuses a claim. When
+// one agent holds two, the words say cards, so the number stays true.
+function wip(cards, limit, now) {
+  const held = cards.filter((c) => c.column === "doing" && leaseOK(c, now));
+  const n = held.length, agents = new Set(held.map((c) => c.assignee.agent)).size;
+  return {
+    n, limit, over: n > limit,
+    text: agents === n ? `${n} ${n === 1 ? "agent" : "agents"} · limit ${limit}` : `${n} cards held · limit ${limit}`,
+    title: n > limit ? `Over the limit: agents stop claiming cards at ${limit}.` : `Agents stop claiming cards at ${limit}. A card with no agent does not count.`,
+  };
+}
+
+// Priority (D6): chevrons up for High in text colour, one down for Low in
+// muted colour, nothing for Medium.
+function priority(p) {
+  if (p === "high") return { icon: "up", cls: "", label: "High priority" };
+  if (p === "low") return { icon: "down", cls: "is-low", label: "Low priority" };
+  return null;
+}
+
+// An empty lane keeps its place and says one line (D9), never a "0".
+const EMPTY = {
+  backlog: "Nothing waiting. New cards land here.",
+  ready: "Nothing ready to start.",
+  doing: "No work in flight.",
+  review: "Cards land here when an agent finishes.",
+  blocked: "Nothing is blocked.",
+  done: "Nothing finished yet.",
+};
+const emptyLine = (stage) => EMPTY[stage] || "Nothing here right now.";
+
+// Needs you shows three rows at most until the person asks for all (D8).
+const NEEDS_ROWS = 3;
+function needsCap(rows, all) {
+  const more = rows.length > NEEDS_ROWS ? rows.length : 0;
+  return { rows: all || !more ? rows : rows.slice(0, NEEDS_ROWS), more, all: !!all && !!more };
+}
+
+// When a card reached Done: its last move there (or GitHub's close), else
+// its last change.
+function doneAt(c) {
+  const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done") || x.event === "closed upstream");
+  return Date.parse((h && h.at) || c.updatedAt) || 0;
+}
+// Done is a narrow track (D1): the most recent rows and how many this week.
+const DONE_ROWS = 6;
+function doneTrack(list, now, all) {
+  const sorted = [...list].sort((a, b) => doneAt(b) - doneAt(a) || String(a.id).localeCompare(String(b.id)));
+  return { rows: all ? sorted : sorted.slice(0, DONE_ROWS), total: sorted.length, week: sorted.filter((c) => now - doneAt(c) < WEEK).length };
+}
+
+g.BoardView = { rel, since, ago, leaseOK, isDecision, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneTrack, GROUPS, NEEDS_ROWS, DONE_ROWS };
+})(typeof window !== "undefined" ? window : globalThis);

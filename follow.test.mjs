@@ -98,6 +98,20 @@ test("row: the process asks the host first and refuses when it is away; remove a
   assert.deepEqual(asked, ["away", "worker-3"]);
 });
 
+test("row: the page links an agent by name through POST /link (Link an agent, 0.16.0)", async (t) => {
+  const dir = seeded();
+  const server = http.createServer(createHandler({ dataDir: dir, secret: "", toolKey: "k", onSync: async () => {}, agentFind: async (ref) => findAgent(AGENTS, ref) }));
+  t.after(() => server.close());
+  await new Promise((r) => server.listen(0, "127.0.0.1", r));
+  const post = (body) => fetch(`http://127.0.0.1:${server.address().port}/link`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ board: WS, card: "001", kind: "agent", ...body }) });
+  assert.equal((await post({ ref: "Builder" })).status, 200);
+  const l = cardOf(dir).links.at(-1);
+  assert.deepEqual([l.kind, l.ref, l.by], ["agent", LINKED, "owner (page)"]);
+  const twin = await post({ ref: "Twin" });
+  assert.equal(twin.status, 400);
+  assert.match((await twin.json()).error, /Twin/);
+});
+
 test("row: a card in Doing with a branch link is watched, and moves to Done when it lands", async () => {
   const dir = seeded({ "001": { links: [L("branch", "feat")] } });
   const h = host(open);
