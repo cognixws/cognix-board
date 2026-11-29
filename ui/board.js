@@ -50,7 +50,24 @@ const I = {
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   // Checklist (0.12.0): a box with a tick, for the steps on the card's face.
   steps: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
+  // One state language (0.16.0, D3): a shape per state, shared with the
+  // app sidebar's words. Working is the braille spinner, drawn in CSS.
+  ask: '<path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  eye: '<path d="M2.06 12.35a1 1 0 0 1 0-.7 10.75 10.75 0 0 1 19.88 0 1 1 0 0 1 0 .7 10.75 10.75 0 0 1-19.88 0"/><circle cx="12" cy="12" r="3"/>',
+  split: '<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3"/><path d="m15 9 6-6"/>',
+  hour: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.17a2 2 0 0 0-.59-1.42L12 12l-4.41 4.41A2 2 0 0 0 7 17.83V22"/><path d="M7 2v4.17a2 2 0 0 0 .59 1.42L12 12l4.41-4.41A2 2 0 0 0 17 6.17V2"/>',
+  ok: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/>',
+  pause: '<circle cx="12" cy="12" r="10"/><path d="M10 15V9"/><path d="M14 15V9"/>',
+  stop: '<rect x="5" y="5" width="14" height="14" rx="2.5" fill="currentColor" stroke="none"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  noagent: '<circle cx="12" cy="8" r="5" stroke-dasharray="3 2.6"/><path d="M20 21a8 8 0 0 0-16 0" stroke-dasharray="3 2.6"/>',
+  user: '<circle cx="12" cy="8" r="5"/><path d="M20 21a8 8 0 0 0-16 0"/>',
+  unplug: '<path d="m19 5 3-3"/><path d="m2 22 3-3"/><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="M7.5 13.5 10 11"/><path d="M10.5 16.5 13 14"/><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"/>',
+  // Priority (D6): chevrons, never signal bars.
+  up: '<path d="m17 11-5-5-5 5"/><path d="m17 18-5-5-5 5"/>',
+  down: '<path d="m6 9 6 6 6-6"/>',
 };
+const V = window.BoardView;
 const icon = (n, cls = "") => `<svg class="bd-i ${cls}" viewBox="0 0 24 24" aria-hidden="true">${I[n]}</svg>`;
 const GH = '<svg class="bd-gh" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 .297c-6.63 0-12 5.373-12 12 0 5.303 3.438 9.8 8.205 11.385.6.113.82-.258.82-.577 0-.285-.01-1.04-.015-2.04-3.338.724-4.042-1.61-4.042-1.61C4.422 18.07 3.633 17.7 3.633 17.7c-1.087-.744.084-.729.084-.729 1.205.084 1.838 1.236 1.838 1.236 1.07 1.835 2.809 1.305 3.495.998.108-.776.417-1.305.76-1.605-2.665-.3-5.466-1.332-5.466-5.93 0-1.31.465-2.38 1.235-3.22-.135-.303-.54-1.523.105-3.176 0 0 1.005-.322 3.3 1.23.96-.267 1.98-.399 3-.405 1.02.006 2.04.138 3 .405 2.28-1.552 3.285-1.23 3.285-1.23.645 1.653.24 2.873.12 3.176.765.84 1.23 1.91 1.23 3.22 0 4.61-2.805 5.625-5.475 5.92.42.36.81 1.096.81 2.22 0 1.606-.015 2.896-.015 3.286 0 .315.21.69.825.57C20.565 22.092 24 17.592 24 12.297c0-6.627-5.373-12-12-12"/></svg>';
 
@@ -81,12 +98,15 @@ const places = await doors.use("places");
 const attach = await doors.use("attach");
 
 // What the person chose on this page, as opposed to D, what the store says.
-const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, expanded: {}, tab: null, needsOpen: false,
+const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, tab: null, needsOpen: false,
   toast: null, ask: null, move: null, keysOpen: false, note: "", askText: "", askError: "",
   focusCard: null, focusDrawer: false, fresh: null, savedBoard: null, wsPick: null, adoptSeen: null, movedSeen: null,
   // The open board's settings panel: the draft the person is editing, kept
   // across redraws, and what the last save said.
-  setOpen: false, form: null, formErr: "", saving: false, templates: undefined };
+  setOpen: false, form: null, formErr: "", saving: false, templates: undefined,
+  // 0.16.0: Needs you past its three rows, Done past its recent rows, and
+  // the Link an agent popover (D5).
+  needsAll: false, doneAll: false, linkPick: null };
 let D = null;            // the last good GET /board answer
 let failed = false;      // the last read failed
 let fails = 0;           // reads failed in a row
@@ -139,7 +159,7 @@ const isDecision = (c) => labels(c).includes("decision");
 const label = (c) => (c.source && c.source.includes("#") ? "#" + c.source.split("#")[1] : c.id);
 const matches = (c) => !S.q || (c.title + " " + labels(c).join(" ") + " " + c.id + " " + label(c)).toLowerCase().includes(S.q.toLowerCase());
 const inStage = (st) => cards().filter((c) => c.column === st && matches(c)).sort(byPriority);
-function rel(ms) { return ms < MIN ? "now" : ms < HOUR ? Math.round(ms / MIN) + " min" : ms < DAY ? Math.round(ms / HOUR) + " h" : Math.round(ms / DAY) + " d"; }
+const rel = V.rel;
 const since = (t) => rel(Math.max(0, Date.now() - Date.parse(t)));
 const ago = (t) => { const r = since(t); return r === "now" ? "just now" : r + " ago"; };
 const liveNote = (c) => { const n = [...history(c)].reverse().find((h) => String(h.event).startsWith("note: ")); return n ? n.event.slice(6) : null; };
@@ -159,14 +179,10 @@ const agentOf = (c) => (c.assignee ? agentById(c.assignee.agent) : null);
 // The agent a card is linked to (its last agent link), and its live state in
 // the words the card uses: working, answered, needs you, stopped. Without the
 // host's answer the state is not known and nothing is claimed.
-const linkedOf = (c) => { const l = linksOf(c).filter((x) => x.kind === "agent").at(-1); return l ? agentById(l.ref) : null; };
-function liveOf(a) {
-  if (!a || !a.known || failed) return null;
-  if (a.state === "needs-you") return { cls: "is-ask", word: "Needs you" };
-  if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working" };
-  if (!a.running) return { cls: "", word: "Stopped" };
-  return { cls: "", word: "Answered" };
-}
+const linkedOf = (c) => { const r = V.linkedRef(c); return r ? agentById(r) : null; };
+// The agent working on a card: its holder, else the agent it is linked to.
+const workerOf = (c) => agentOf(c) || (c.column === "doing" || c.column === "review" || c.column === "blocked" ? linkedOf(c) : null);
+const liveOf = (a) => V.liveState(a, failed);
 // The agents that control cards with the tools (setting `controllers`). The
 // person moves any card here, so the drawer says it of agents only, and only
 // on a board that names them.
@@ -186,90 +202,69 @@ function mark(a) {
   return `<span class="bd-tile is-text" title="${esc(a.cliName || "Agent")}" aria-hidden="true">${esc((CLIS[a.cli] || [0, ">_"])[1])}</span>`;
 }
 
-function stateOf(c) {
-  if (c.column === "doing" && c.assignee) {
-    if (!leaseOK(c)) return { cls: "is-ask", word: "Claim expired", time: ago(c.assignee.leaseUntil) };
-    const a = agentOf(c);
-    // The host answered and does not know this id: the agent was removed.
-    if (!failed && D.agents && !a.known) return { cls: "", word: "Agent removed" };
-    if (failed || !a.known) return { cls: "", word: "Claimed" };
-    if (a.state === "needs-you") return { cls: "is-ask", word: "Asking you" };
-    if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working", time: "for " + since(c.assignee.since) };
-    if (!a.running) return { cls: "", word: "Not running" };
-    return { cls: "", word: "Idle" };
-  }
-  const live = c.column === "doing" ? liveOf(linkedOf(c)) : null;
-  if (live) return live;
-  if (c.column === "doing") return { cls: "", word: "No agent yet" };
-  if (c.column === "review") return { cls: "is-ask", word: "Ready for review", time: ago(c.updatedAt) };
-  if (c.column === "blocked") {
-    if (isDecision(c)) return { cls: "is-ask", word: "Waiting for your decision", time: ago(c.updatedAt) };
-    const b = blockers(c)[0], bc = b ? byId(b) : null;
-    return { cls: "", word: b ? "Blocked by " + (bc ? label(bc) : b) : "Blocked" };
-  }
-  if (dispatchPending(c)) return { cls: "is-ask", word: "Waiting for your OK", time: ago(c.updatedAt) };
-  return null;
-}
+// What the page knows to say about a card, in the one state language (view.js).
+const ctx = () => ({ now: Date.now(), failed, hostKnows: !!(D && D.agents), agent: agentById, byId, label });
+const stateOf = (c) => V.stateOf(c, ctx());
 
-// What waits for the person, one row each. A row without a button says
-// where to go: the page has no door yet to open an agent or the Inbox.
+// What waits for the person, one row each, in the words the cards use. A
+// row without a button says where to go.
 function needs() {
   const out = [];
   for (const c of cards()) {
-    const a = agentOf(c);
-    if (c.column === "blocked" && isDecision(c)) out.push({ id: c.id, order: 0, why: "Waiting for your decision", who: `<span>${esc(liveNote(c) || "The options are in the card")}</span>`, btn: "Decide", act: "decide" });
-    else if (dispatchPending(c)) out.push({ id: c.id, order: 1, why: "Waiting for your OK", who: `<span>${places ? "Approving starts an agent on this card" : "The request is in your Inbox"}</span>`, btn: places ? "Open Inbox" : "", act: "inbox" });
-    else if (c.column === "doing" && c.assignee && !leaseOK(c)) out.push({ id: c.id, order: 4, why: "Claim expired", who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
-    else if (c.column === "doing" && a && a.known && a.state === "needs-you" && !failed) out.push({ id: c.id, order: 2, why: "Asking you", who: `${mark(a)}<span>${places ? esc(a.name) + " is waiting for your answer" : "Answer in " + esc(a.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" });
-    else if (c.column === "review") out.push({ id: c.id, order: 3, why: "Ready for review", who: a ? `${mark(a)}<span>${esc(a.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" });
+    const a = agentOf(c), s = stateOf(c);
+    if (!s || s.k !== "ask") continue;
+    if (c.column === "blocked") out.push({ id: c.id, order: 0, s, who: `<span>${esc(liveNote(c) || "The options are in the card")}</span>`, btn: "Decide", act: "decide" });
+    else if (c.column === "ready") out.push({ id: c.id, order: 1, s, who: `<span>${places ? "Approving starts an agent on this card" : "The request is in your Inbox"}</span>`, btn: places ? "Open Inbox" : "", act: "inbox" });
+    else if (c.column === "doing" && s.word === "Claim expired") out.push({ id: c.id, order: 4, s, who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
+    else if (c.column === "doing") { const w = workerOf(c); out.push({ id: c.id, order: 2, s, who: `${mark(w)}<span>${places ? esc(w.name) + " is waiting for your answer" : "Answer in " + esc(w.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" }); }
+    else if (c.column === "review") { const w = workerOf(c); out.push({ id: c.id, order: 3, s, who: w ? `${mark(w)}<span>${esc(w.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" }); }
   }
   return out.sort((x, y) => x.order - y.order);
 }
 
 /* ── Drawing ──────────────────────────────────────────────── */
+// Priority (D6): High is a double chevron in text colour, Low one chevron
+// muted, Medium nothing: each lane already puts high first.
 function priHTML(c) {
-  if (c.priority !== "high" && c.priority !== "low") return "";
-  const n = c.priority === "high" ? 3 : 1;
-  return `<span class="bd-pri" title="${c.priority} priority" aria-label="${c.priority} priority"><i class="is-on"></i><i class="${n >= 2 ? "is-on" : ""}"></i><i class="${n >= 3 ? "is-on" : ""}"></i></span>`;
+  const p = V.priority(c.priority);
+  return p ? `<span class="bd-pri ${p.cls}" role="img" title="${p.label}" aria-label="${p.label}">${icon(p.icon)}</span>` : "";
 }
-function ringHTML(c) {
-  const a = c.assignee, total = Date.parse(a.leaseUntil) - Date.parse(a.since), left = Date.parse(a.leaseUntil) - Date.now();
-  const f = total > 0 ? Math.max(0, Math.min(1, left / total)) : 0, C = 2 * Math.PI * 6;
-  return `<svg class="bd-ring" viewBox="0 0 16 16" aria-hidden="true"><circle class="bg" cx="8" cy="8" r="6"/><circle class="fg" cx="8" cy="8" r="6" stroke-dasharray="${(C * f).toFixed(2)} ${C.toFixed(2)}"/></svg>`;
-}
-// Labels show whole or fold into "+N": the narrowest card leaves about
-// 118 px beside the id, and a cut label says nothing.
+// The footer's labels: the first one whole, the rest as "+N" (D7).
 function chipsHTML(c) {
   const l = labels(c);
-  if (!l.length) return "<span></span>";
-  const width = (t) => 16 + 6.2 * t.length + 4;
-  let used = 0, n = 0;
-  while (n < l.length && used + width(l[n]) <= 118 - (n < l.length - 1 ? 30 : 0)) { used += width(l[n]); n += 1; }
-  if (!n) n = 1;
-  return `<span class="bd-chips">${l.slice(0, n).map((x) => `<span class="bd-chip">${esc(x)}</span>`).join("")}${l.length > n ? `<span class="bd-chip">+${l.length - n}</span>` : ""}</span>`;
+  if (!l.length) return "";
+  return `<span class="bd-chips"><span class="bd-chip">${esc(l[0])}</span>${l.length > 1 ? `<span class="bd-chip" title="${esc(l.slice(1).join(", "))}">+${l.length - 1}</span>` : ""}</span>`;
 }
+// A state is a shape, a word and, third, a colour (D3): never colour alone.
 function stateHTML(s, withTime = true) {
-  return `<span class="bd-state ${s.cls}"><i class="bd-dot"></i><span>${esc(s.word)}</span>${withTime && s.time ? `<em>${esc(s.time)}</em>` : ""}</span>`;
+  const lead = s.k === "run" ? `<span class="bd-spin" aria-hidden="true"></span>` : icon(s.icon);
+  return `<span class="bd-state is-${s.k}">${lead}<span class="bd-state-w">${esc(s.word)}</span>${withTime && s.time ? `<em class="${s.code ? "is-code" : ""}">${esc(s.time)}</em>` : ""}</span>`;
 }
 function whoHTML(a) {
-  return `<span class="bd-who" title="${esc(a.cliName ? a.name + ", " + a.cliName : a.name)}">${mark(a)}<span class="bd-who-name">${esc(a.name)}</span>${a.cliName ? `<span class="bd-who-cli" data-audit-ok="clipped-text: the CLI name shows whole or not at all">\u200b<small>${esc(a.cliName)}</small></span>` : ""}</span>`;
+  return `<span class="bd-who" title="${esc(a.cliName ? a.name + ", " + a.cliName : a.name)}">${mark(a)}<span class="bd-who-name">${esc(a.name)}</span>${a.cliName ? `<span class="bd-who-cli" data-audit-ok="clipped-text: the CLI name shows whole or not at all">​<small>${esc(a.cliName)}</small></span>` : ""}</span>`;
 }
+const metaHTML = (c) => `<span class="bd-card-meta">${priHTML(c)}<span class="bd-id">${esc(label(c))}</span></span>`;
+// The card (D7), top to bottom: the state row only while work is in flight
+// or waits for the person; the title on two lines; the agent's latest note
+// while it works; the footer: who has it (or the first label), steps,
+// links, the claim's time left in words, and the id when no state row has it.
 function cardHTML(c) {
-  const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
-  const note = a && a.state !== "needs-you" && (c.column === "review" || (c.column === "doing" && leaseOK(c))) ? liveNote(c) : null;
-  const top = `<div class="bd-card-top">${s ? stateHTML(s) : chipsHTML(c)}<span class="bd-card-meta"><span class="bd-id">${esc(label(c))}</span>${priHTML(c)}</span></div>`;
-  let foot = "";
-  const counts = countsHTML(c), la = a ? null : linkedOf(c);
-  if (la && la.known && !failed) foot = `<div class="bd-card-foot">${whoHTML(la)}<span class="bd-foot-end">${counts}</span></div>`;
-  else if (a) {
-    const ms = Date.parse(c.assignee.leaseUntil) - Date.now();
-    const time = c.column === "doing" && ms > 0 && !failed ? `<span class="bd-lease" title="${esc(a.name)} holds this card for ${rel(ms)} more">${ringHTML(c)}${rel(ms)} left</span>` : "";
-    foot = `<div class="bd-card-foot">${whoHTML(a)}<span class="bd-foot-end">${counts}${time}</span></div>`;
-  } else if (counts) foot = `<div class="bd-card-foot is-counts">${counts}</div>`;
-  return `<div class="bd-card ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}">${top}<h3 class="bd-card-title">${esc(c.title)}</h3>${note ? `<p class="bd-card-live">${esc(note)}</p>` : ""}${foot}</div>`;
+  const s = stateOf(c), a = agentOf(c), w = workerOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
+  const note = V.cardNote(c, s, ctx());
+  const top = s ? `<div class="bd-card-top">${stateHTML(s)}${metaHTML(c)}</div>` : "";
+  const ms = a ? Date.parse(c.assignee.leaseUntil) - Date.now() : 0;
+  const lease = a && c.column === "doing" && ms > 0 && !failed ? `<span class="bd-lease" title="${esc(a.name)} holds this card for ${rel(ms)} more">${rel(ms)} left</span>` : "";
+  const who = w && (w.known || a) && !(failed && !a) ? whoHTML(w) : chipsHTML(c) || "<span></span>";
+  const foot = `<div class="bd-card-foot">${who}<span class="bd-foot-end">${countsHTML(c)}${lease}${s ? "" : metaHTML(c)}</span></div>`;
+  return `<div class="bd-card ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}${s ? ", " + esc(s.word) : ""}">${top}<h3 class="bd-card-title">${esc(c.title)}</h3>${note ? `<p class="bd-card-live">${esc(note)}</p>` : ""}${foot}</div>`;
 }
-// What the card holds, as counts: a count that is zero is absent (plan
-// board-cards, "the card, after"). Links now; files and steps join later.
+// One line for a card that needs no more (a Backlog row, a Doing card no
+// agent has): its mark, title, priority and id. It opens and moves as a card does.
+function crowHTML(c, lead) {
+  const open = S.open === c.id || (S.move && S.move.id === c.id);
+  return `<div class="bd-crow ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}">${lead}<span class="bd-crow-title">${esc(c.title)}</span><span class="bd-pri-slot">${priHTML(c)}</span><span class="bd-id">${esc(label(c))}</span></div>`;
+}
+// What the card holds, as counts: a count that is zero is absent.
 function countsHTML(c) {
   const n = linksOf(c).length, st = stepsOf(c), done = st.filter((x) => x.done).length;
   const steps = st.length ? `<span class="bd-count" title="${done} of ${st.length} steps done">${icon("steps")}${done}/${st.length}<span class="bd-sr"> steps done</span></span>` : "";
@@ -284,114 +279,115 @@ function doneHow(c) {
   if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
   return DECIDED_RE.test(why) ? `<span class="bd-row-how">Decided</span>` : `<span class="bd-row-how is-code">${esc(why)}</span>`;
 }
+// A Done row: the title, then how it got there and when.
 function doneRowHTML(c) {
-  return `<button class="bd-row" type="button" data-card="${esc(c.id)}">${glyph("done")}<span class="bd-row-title">${esc(c.title)}</span>${doneHow(c)}<span class="bd-id">${esc(label(c))}</span></button>`;
+  const at = V.doneAt(c), when = at ? rel(Math.max(0, Date.now() - at)) : "";
+  return `<button class="bd-row" type="button" data-card="${esc(c.id)}">${glyph("done")}<span class="bd-row-body"><span class="bd-row-title">${esc(c.title)}</span><span class="bd-row-sub">${doneHow(c)}${when ? `<span class="bd-row-when">${when === "now" ? "just now" : when + " ago"}</span>` : ""}</span></span></button>`;
 }
 
 const isNarrow = () => root.clientWidth < 720;
 const activeCount = () => cards().filter((c) => c.column !== "done").length;
-const currentTab = () => S.tab || (STAGES.find((s) => s.id !== "done" && inStage(s.id).length) || STAGES[5]).id;
+// The phone opens on the work in flight first (D1), as the list reads.
+const currentTab = () => S.tab || (["doing", "review", "blocked", "ready", "backlog"].find((st) => inStage(st).length) || "done");
 
-function laneTail(st, n) {
-  if (st === "doing") {
-    const limit = wip(), active = cards().filter((c) => c.column === "doing" && leaseOK(c)).length;
-    const cells = Array.from({ length: Math.max(limit, active) }, (_, i) => `<i class="${i < active ? "is-on" : ""}"></i>`).join("");
-    return `<span class="bd-lane-tail ${active > limit ? "is-over" : ""}" title="Agents stop claiming cards at ${limit}. You can still move one here."><span class="bd-pips">${cells}</span>${limit} agents at most</span>`;
-  }
-  const fold = S.expanded[st] && st !== "done" ? `<button class="bd-lane-add" type="button" data-act="collapse" data-stage="${st}" aria-label="Collapse ${stageName(st)}">${icon("x")}</button>` : "";
-  if (st === "backlog" && !failed) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="new" aria-label="New card">${icon("plus")}</button>${fold}</span>`;
-  if (st === "done" && activeCount() > 0) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Collapse Done">${icon("x")}</button></span>`;
-  if (fold) return `<span class="bd-lane-tail">${fold}</span>`;
+// The Doing head counts agents against the limit (D2), amber when over.
+function wipHTML() {
+  const w = V.wip(cards(), wip(), Date.now());
+  const pips = Array.from({ length: Math.max(w.limit, w.n) }, (_, i) => `<i class="${i < w.n ? "is-on" : ""}"></i>`).join("");
+  return `<span class="bd-wip ${w.over ? "is-over" : ""}" title="${esc(w.title)}"><span class="bd-pips" aria-hidden="true">${pips}</span>${esc(w.text)}</span>`;
+}
+function laneTail(st) {
+  if (st === "doing") return `<span class="bd-lane-tail">${wipHTML()}</span>`;
+  if (st === "backlog" && !failed) return `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="new" aria-label="New card">${icon("plus")}</button></span>`;
   return "";
 }
-function laneHTML(st, list, current) {
+// An empty lane stays open, keeps its name and says one line (D9).
+function emptyHTML(st) {
   const firstOther = STAGES.find((s) => s.id !== st && inStage(s.id).length);
-  const note = list.length ? "" : `<div class="bd-lane-note"><span>Nothing here right now.</span>${firstOther && isNarrow() ? `<button class="bd-link" type="button" data-act="tab" data-stage="${firstOther.id}">Show ${firstOther.name}</button>` : ""}</div>`;
-  const inner = st === "done" && list.length ? `<div class="bd-panel" style="grid-column:1/-1">${list.map(doneRowHTML).join("")}</div>` : list.map(cardHTML).join("");
-  const grow = st === "done" ? 1 : Math.min(4, Math.ceil(list.length / 6));
-  return `<section class="bd-lane ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"${grow > 1 ? ` style="flex-grow:${grow}"` : ""}><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st, list.length)}</h2><div class="bd-lane-body" data-keep="lane-${st}">${inner}${note}</div></section>`;
+  return `<div class="bd-lane-note"><span>${esc(V.emptyLine(st))}</span>${firstOther && isNarrow() ? `<button class="bd-link" type="button" data-act="tab" data-stage="${firstOther.id}">Show ${firstOther.name}</button>` : ""}</div>`;
 }
-function railHTML(st, n) {
-  return `<button class="bd-rail" type="button" data-rail="${st}" data-stage="${st}" aria-label="${n ? `Open ${stageName(st)}, ${n} cards` : `Open ${stageName(st)}, empty`}">${glyph(st)}<span class="bd-rail-name">${stageName(st)}</span>${n ? `<span class="bd-rail-count">${n}</span>` : ""}${icon("chev", "bd-rail-go")}<span class="bd-rail-drop">Drop in ${stageName(st)}</span></button>`;
+// Doing by attention (D5): a group per kind, the cards no agent has as one
+// group of lines with one action.
+function doingHTML(list) {
+  return V.attention(list, ctx()).map((g) => {
+    const head = `<div class="bd-glead"><span>${esc(g.name)} · ${g.cards.length}</span>${g.group === 1 && !failed ? `<button class="bd-link" type="button" data-act="link-agent">Link an agent</button>` : ""}</div>`;
+    if (g.group === 1) return head + `<div class="bd-panel bd-crows is-wide">${g.cards.map((c) => crowHTML(c, icon("noagent", "bd-crow-lead"))).join("")}</div>`;
+    return head + g.cards.map(cardHTML).join("");
+  }).join("");
+}
+function backlogHTML(list) {
+  const toList = !isNarrow() && activeCount() > 0;
+  return `<div class="bd-panel bd-crows is-scroll-box"><div class="bd-crows-in" data-keep="backlog">${list.map((c) => crowHTML(c, "")).join("")}</div>${toList ? `<button class="bd-foot-link" type="button" data-act="backlog-list">Open all ${list.length} in List</button>` : ""}</div>`;
+}
+function doneLaneHTML(list) {
+  const d = V.doneTrack(list, Date.now(), S.doneAll);
+  const more = d.total > V.DONE_ROWS ? `<button class="bd-foot-link" type="button" data-act="done-all" aria-expanded="${S.doneAll}">${S.doneAll ? "Show recent" : `Show all ${d.total}`}</button>` : "";
+  return `<div class="bd-panel bd-done ${S.doneAll ? "is-scroll-box" : ""}"><div class="bd-crows-in" data-keep="done">${d.rows.map(doneRowHTML).join("")}</div>${more}</div>`;
+}
+function laneHTML(st, current) {
+  const list = inStage(st);
+  let inner;
+  if (!list.length) inner = emptyHTML(st);
+  else if (st === "doing") inner = doingHTML(list);
+  else if (st === "backlog") inner = backlogHTML(list);
+  else if (st === "done") inner = doneLaneHTML(list);
+  else inner = list.map(cardHTML).join("");
+  const week = st === "done" && list.length ? V.doneTrack(list, Date.now()).week : 0;
+  const sub = week ? `<p class="bd-lane-sub">${week} this week</p>` : "";
+  return `<section class="bd-lane is-${st} ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st)}</h2>${sub}<div class="bd-lane-body" data-keep="lane-${st}">${inner}</div></section>`;
+}
+// Four tracks (D1): the queue (Ready over Backlog), Doing (the widest),
+// waiting (Review over Blocked) and Done (recent rows). The store keeps its
+// six stages; only the page groups them.
+function tracksHTML(current) {
+  const lane = (st) => laneHTML(st, st === current);
+  return `<div class="bd-track is-queue">${lane("ready")}${lane("backlog")}</div>${lane("doing")}<div class="bd-track is-wait">${lane("review")}${lane("blocked")}</div>${lane("done")}`;
 }
 
 function boardHTML() {
   if (!D) {
-    if (!proc) return `<div class="bd-board"><div class="bd-empty"><h2>Board opens inside COGNIX[WS]</h2><p>This page reads its cards through the app, so it has nothing to show when it is opened on its own.</p></div></div>`;
-    if (fails >= 2) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't answering</h2><p>The part of Board that keeps the cards isn't running, so there is nothing to show yet.</p><button class="bd-btn" type="button" data-act="retry">Try again</button></div></div>`;
+    if (!proc) return `<div class="bd-board is-msg"><div class="bd-empty"><h2>Board opens inside COGNIX[WS]</h2><p>This page reads its cards through the app, so it has nothing to show when it is opened on its own.</p></div></div>`;
+    if (fails >= 2) return `<div class="bd-board is-msg"><div class="bd-empty"><h2>Board isn't answering</h2><p>The part of Board that keeps the cards isn't running, so there is nothing to show yet.</p><button class="bd-btn" type="button" data-act="retry">Try again</button></div></div>`;
     const sk = (h) => `<span class="bd-sk" style="height:${h}px"></span>`;
-    return `<div class="bd-board" aria-busy="true">${STAGES.map((s, i) => `<section class="bd-lane ${i === 2 ? "is-current" : ""}"><h2 class="bd-lane-head">${glyph(s.id)}<span>${s.name}</span></h2><div class="bd-lane-body">${sk(92)}${i % 2 ? sk(116) : sk(72)}</div></section>`).join("")}</div>`;
+    const lane = (st, i) => `<section class="bd-lane is-${st} ${st === "doing" ? "is-current" : ""}"><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span></h2><div class="bd-lane-body">${sk(92)}${i % 2 ? sk(116) : sk(72)}</div></section>`;
+    return `<div class="bd-board" aria-busy="true"><div class="bd-track">${lane("ready", 0)}${lane("backlog", 1)}</div>${lane("doing", 2)}<div class="bd-track">${lane("review", 3)}${lane("blocked", 4)}</div>${lane("done", 5)}</div>`;
   }
+  // The primary empty and the no-match say a title, one sentence, one action (D9).
   if (!cards().length) {
     // Board is on in no workspace and nothing is stored: there is no board to add a card to.
-    if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
-    return `<div class="bd-board"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards in ${esc(boardName())} yet` : "No cards yet"}</h2><p>${gh().state !== "off" ? "GitHub issues and agents" : "Agents"} add cards here, or you can add the first one.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
+    if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board is-msg"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
+    const g = gh(), from = g.state !== "off" ? `Cards come from you, from your agents, or from the GitHub issues of ${esc(g.repo || "this board's repository")}.` : "Cards come from you or from your agents. Add the first one.";
+    return `<div class="bd-board is-msg"><div class="bd-empty"><h2>${boardList().length > 1 ? `Nothing on ${esc(boardName())}'s board yet` : "Nothing on this board yet"}</h2><p>${from}</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
   }
   if (!cards().filter(matches).length) {
-    return `<div class="bd-board"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
+    return `<div class="bd-board is-msg"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
   }
-  const narrow = isNarrow(), act = activeCount(), current = currentTab();
-  if (!narrow && act === 0 && !S.q && !Object.keys(S.expanded).length) {
-    const done = inStage("done");
-    const chips = STAGES.filter((s) => s.id !== "done").map((s) => railHTML(s.id, 0)).join("");
-    return `<div class="bd-board is-idle" id="bd-board" data-keep="board"><div class="bd-queue"><div class="bd-chiprow">${chips}</div><div class="bd-empty is-left"><h2>Nothing in the queue</h2><p>${done.length === 1 ? "The only card is done" : `All ${done.length} cards are done`}, so no agent has work to pick up.</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>${laneHTML("done", done, false)}</div>`;
-  }
-  const folds = narrow ? new Set() : foldsFor(root.clientWidth);
-  let html = narrow && act === 0 && !S.q && current === "done" ? `<div class="bd-empty is-left is-top"><h2>Nothing in the queue</h2><p>${inStage("done").length === 1 ? "The only card is done" : `All ${inStage("done").length} cards are done`}, so no agent has work to pick up.</p></div>` : "", run = [];
-  const flush = () => { if (run.length) { html += `<div class="bd-cluster">${run.join("")}</div>`; run = []; } };
-  for (const { id: st } of STAGES) {
-    const list = inStage(st);
-    if (narrow) { html += laneHTML(st, list, st === current); continue; }
-    if (folds.has(st)) { run.push(railHTML(st, list.length)); continue; }
-    flush();
-    html += laneHTML(st, list, false);
-  }
-  flush();
-  return `<div class="bd-board" id="bd-board" data-keep="board">${html}</div>`;
+  return `<div class="bd-board" id="bd-board" data-keep="board">${tracksHTML(isNarrow() ? currentTab() : null)}</div>`;
 }
-
-// Which stages show as only their name. One with no cards does, and Done
-// while there is work. When the lanes left do not fit the page, the stages
-// the person watches least fold too (Backlog first, Doing never), so no
-// lane hides behind a sideways scroll. A stage the person opened stays open.
-const LANE_W = 216, RAIL_W = 116, GAP = 16, PAD = 48;
-const FOLD_ORDER = ["backlog", "blocked", "ready", "review"];
-function foldsFor(width) {
-  const folds = new Set(), act = activeCount();
-  for (const { id } of STAGES) {
-    if (id === "done" ? act > 0 && !S.doneOpen : !inStage(id).length && !S.expanded[id]) folds.add(id);
-  }
-  const needed = () => {
-    let lanes = 0, runs = 0, inRun = false;
-    for (const { id } of STAGES) { if (folds.has(id)) { if (!inRun) runs += 1; inRun = true; } else { lanes += 1; inRun = false; } }
-    return lanes * LANE_W + runs * RAIL_W + Math.max(0, lanes + runs - 1) * GAP + PAD;
-  };
-  for (const id of FOLD_ORDER) {
-    if (needed() <= width) break;
-    if (!folds.has(id) && !S.expanded[id]) folds.add(id);
-  }
-  return folds;
-}
-const foldSig = () => (D && !isNarrow() ? [...foldsFor(root.clientWidth)].join() : "");
 
 // The same cards as lines grouped by stage, for a backlog too long to read
-// as cards. A line carries what a card does, and opens the same drawer.
+// as cards. A line carries the card's state and priority in the board's
+// own language, and opens the same drawer.
 function lineHTML(c) {
-  const s = stateOf(c), a = agentOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
+  const s = stateOf(c), w = workerOf(c), open = S.open === c.id || (S.move && S.move.id === c.id);
   const what = s ? stateHTML(s) : c.column === "done" ? doneHow(c) : chipsHTML(c);
-  return `<div class="bd-line ${open ? "is-open" : ""} ${a ? "" : "is-alone"} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}"><span class="bd-id">${esc(label(c))}</span><span class="bd-line-state">${what}</span><span class="bd-line-title">${esc(c.title)}</span>${a ? whoHTML(a) : ""}</div>`;
+  const who = w && (w.known || agentOf(c)) && !(failed && !agentOf(c));
+  return `<div class="bd-line ${open ? "is-open" : ""} ${who ? "" : "is-alone"} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}"><span class="bd-id">${esc(label(c))}</span><span class="bd-line-state">${what}</span><span class="bd-line-title"><span class="bd-pri-slot">${priHTML(c)}</span><span>${esc(c.title)}</span></span>${who ? whoHTML(w) : ""}</div>`;
 }
 // The list reads top to bottom, so what is in flight comes first and the
 // queue after it: a long Backlog must not bury the one agent at work.
+// Doing reads in the board's attention order.
 const LIST_ORDER = ["doing", "review", "blocked", "ready", "backlog", "done"];
 function listHTML() {
   const act = activeCount();
   const groups = LIST_ORDER.map((id) => ({ id, name: stageName(id) })).map(({ id, name }) => {
-    const list = inStage(id);
+    let list = inStage(id);
     if (!list.length) return "";
     // Done stays folded while there is work, as on the board.
     if (id === "done" && act > 0 && !S.doneOpen) return `<section class="bd-group" data-stage="done"><h2 class="bd-group-head"><button class="bd-group-fold" type="button" data-rail="done" aria-expanded="false" aria-label="Open Done, ${list.length} cards">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${icon("chev", "bd-rail-go")}</button></h2></section>`;
-    return `<section class="bd-group" data-stage="${id}" aria-label="${name}"><h2 class="bd-group-head">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${laneTail(id, list.length)}</h2><div class="bd-panel">${list.map(lineHTML).join("")}</div></section>`;
+    if (id === "doing") list = V.attention(list, ctx()).flatMap((g) => g.cards);
+    if (id === "done") list = V.doneTrack(list, Date.now(), true).rows;
+    return `<section class="bd-group" data-stage="${id}" aria-label="${name}"><h2 class="bd-group-head">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${id === "done" && act > 0 ? `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Fold Done">${icon("x")}</button></span>` : laneTail(id)}</h2><div class="bd-panel">${list.map(lineHTML).join("")}</div></section>`;
   }).join("");
   return `<div class="bd-list" id="bd-list" data-keep="list"><div class="bd-list-in">${groups}</div></div>`;
 }
@@ -404,14 +400,16 @@ function liveHTML() {
   const seen = cards().filter(matches);
   if (!seen.length) return "";
   const n = needs().filter((x) => matches(byId(x.id))).length;
-  const working = failed ? [] : seen.filter((c) => c.column === "doing" && leaseOK(c) && ["working", "compacting"].includes(agentOf(c).state));
+  // The same shapes as the cards: the amber pill waits for the person, the spinner works.
+  const working = seen.filter((c) => c.column === "doing" && (stateOf(c) || {}).k === "run").length;
   const ready = seen.filter((c) => c.column === "ready").length;
-  const done = seen.filter((c) => c.column === "done").length;
+  const done = seen.filter((c) => c.column === "done"), week = done.length ? V.doneTrack(done, Date.now()).week : 0;
   const bits = [];
-  if (n) bits.push(`<span><i class="bd-live-dot"></i><b>${n}</b>need${n === 1 ? "s" : ""} you</span>`);
-  if (working.length) bits.push(`<span><i class="bd-live-dot is-run"></i>${working.map((c) => mark(agentOf(c))).join("")}<b>${working.length}</b>working</span>`);
+  if (n) bits.push(`<span class="bd-state is-ask">${icon("ask")}<span class="bd-state-w">${n} need${n === 1 ? "s" : ""} you</span></span>`);
+  if (working) bits.push(`<span class="bd-live-run"><span class="bd-spin" aria-hidden="true"></span><b>${working}</b>working</span>`);
   if (ready) bits.push(`<span><b>${ready}</b>ready</span>`);
-  if (!n && !working.length && !ready) bits.push(`<span><b>${done}</b>done</span>`);
+  if (week) bits.push(`<span><b>${week}</b>done this week</span>`);
+  else if (!n && !working && !ready) bits.push(`<span><b>${done.length}</b>done</span>`);
   return bits.join("");
 }
 
@@ -437,7 +435,7 @@ function syncWhy(g) {
 }
 function bannerHTML() {
   if (!D) return "";
-  if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("alert")}<div class="bd-banner-text"><b>Board stopped running on this computer</b><span>These cards were read ${ago(lastGoodAt)}, and changes won't save until it runs again.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
+  if (failed) return `<div class="bd-banner is-danger" role="alert">${icon("unplug")}<div class="bd-banner-text"><b>Board is not answering</b><span>You see the cards from ${ago(lastGoodAt)}; they refresh, and changes save, as soon as it answers.</span></div><button class="bd-btn" type="button" data-act="retry">Try again</button></div>`;
   // The cards from before each workspace had a board: with several
   // workspaces the person says whose they are; after either path the page
   // says once where they went.
@@ -461,12 +459,15 @@ function needsHTML() {
   const list = needs().filter((n) => matches(byId(n.id)));
   if (!list.length) return "";
   const narrow = isNarrow(), open = !narrow || S.needsOpen;
+  // Three rows at most (D8); the amber pills on the cards carry the rest.
+  const cap = V.needsCap(list, S.needsAll);
+  const more = cap.more && open ? `<button class="bd-link bd-sechead-more" type="button" data-act="needs-all" aria-expanded="${cap.all}">${cap.all ? "Show fewer" : `Show all ${cap.more}`}</button>` : "";
   const head = narrow
-    ? `<button class="bd-sechead" type="button" data-act="needs-toggle" aria-expanded="${!!S.needsOpen}"><i></i>Needs you<span>${list.length}</span>${icon("chev")}</button>`
-    : `<h2 class="bd-sechead"><i></i>Needs you<span>${list.length}</span></h2>`;
-  const rows = list.map((n) => {
+    ? `<div class="bd-sechead-row"><button class="bd-sechead" type="button" data-act="needs-toggle" aria-expanded="${!!S.needsOpen}">Needs you<span>${list.length}</span>${icon("chev")}</button>${more}</div>`
+    : `<div class="bd-sechead-row"><h2 class="bd-sechead">Needs you<span>${list.length}</span></h2>${more}</div>`;
+  const rows = cap.rows.map((n) => {
     const c = byId(n.id);
-    return `<div class="bd-need" data-card="${esc(c.id)}"><p class="bd-need-why"><i></i>${esc(n.why)}</p><p class="bd-need-title">${esc(c.title)}</p><p class="bd-need-who ${n.btn && !failed ? "" : "is-wide"}">${n.who}</p>${n.btn && !failed ? `<button class="bd-btn" type="button" data-act="${n.act}" data-id="${esc(c.id)}">${esc(n.btn)}</button>` : ""}</div>`;
+    return `<div class="bd-need" data-card="${esc(c.id)}"><p class="bd-need-why">${stateHTML(n.s, false)}</p><p class="bd-need-title">${esc(c.title)}</p><p class="bd-need-who ${n.btn && !failed ? "" : "is-wide"}">${n.who}</p>${n.btn && !failed ? `<button class="bd-btn" type="button" data-act="${n.act}" data-id="${esc(c.id)}">${esc(n.btn)}</button>` : ""}</div>`;
   }).join("");
   return `<section class="bd-needs" aria-label="Needs you">${head}${open ? `<div class="bd-panel">${rows}</div>` : ""}</section>`;
 }
@@ -513,6 +514,13 @@ function drawerHTML() {
   if (a) {
     const left = Date.parse(c.assignee.leaseUntil) - Date.now(), expired = left <= 0;
     agent = `<div class="bd-d-sec"><p class="bd-d-label">Agent</p><div class="bd-d-agent">${mark(a)}<div class="bd-d-agent-main">${esc(a.name)} <span class="bd-d-cli">${esc(a.cliName)}</span><p>${s ? stateHTML(s, false) : ""}${expired || c.column !== "doing" ? "" : `<span>Holds this card for ${rel(left)} more</span>`}</p></div></div>${(places && a.known) || (expired && c.column === "doing" && !failed) ? `<div class="bd-d-actions">${places && a.known ? `<button class="bd-btn" type="button" data-act="agent" data-id="${esc(c.id)}">Open agent</button>` : ""}${expired && c.column === "doing" && !failed ? `<button class="bd-btn" type="button" data-act="release" data-id="${esc(c.id)}">Back to Ready</button>` : ""}</div>` : ""}</div>`;
+  } else if (c.column === "doing" && linkedOf(c)) {
+    // The agent the card is linked to, and its live state (0.15.0).
+    const w = linkedOf(c);
+    agent = `<div class="bd-d-sec"><p class="bd-d-label">Agent</p><div class="bd-d-agent">${mark(w)}<div class="bd-d-agent-main">${esc(w.name)} <span class="bd-d-cli">${esc(w.cliName)}</span><p>${s ? stateHTML(s, false) : ""}<span>Linked to this card</span></p></div></div>${places && w.known && !failed ? `<div class="bd-d-actions"><button class="bd-btn" type="button" data-act="agent" data-id="${esc(c.id)}">Open agent</button></div>` : ""}</div>`;
+  } else if (c.column === "doing") {
+    // No agent holds or names the card (D5): the page says so and offers the link.
+    agent = `<div class="bd-d-sec"><p class="bd-d-label">Agent</p><p class="bd-d-none">${stateHTML(s, false)}<span>No agent holds this card or is linked to it, so the board can't show who works on it.</span></p>${failed ? "" : `<div class="bd-d-actions"><button class="bd-btn" type="button" data-act="link-agent" data-id="${esc(c.id)}">Link an agent</button></div>`}</div>`;
   }
   const log = [...history(c)].reverse().map((h) => {
     const e = String(h.event), note = e.startsWith("note: ");
@@ -655,6 +663,34 @@ async function saveSettings() {
     render();
   }
 }
+// The Doing cards no agent holds or names: what Link an agent offers (D5).
+const unagented = () => inStage("doing").filter((c) => !c.assignee && !V.linkedRef(c));
+function openLinkPick(cardId, el) {
+  const list = unagented(), card = cardId || (list[0] && list[0].id);
+  if (!card || failed) return;
+  const r = el.getBoundingClientRect(), p = at(r.right, r.bottom);
+  S.linkPick = { card, fromGroup: !cardId, text: "", err: "", focus: true, saving: false,
+    x: Math.max(16, Math.min(root.clientWidth - 336, p.x - 320)), y: Math.max(16, Math.min(root.clientHeight - 300, p.y + 6)) };
+  S.move = null; S.ask = null; S.keysOpen = false;
+  render();
+}
+async function commitLinkPick() {
+  const L = S.linkPick;
+  if (!L || L.saving) return;
+  const ref = L.text.trim();
+  if (!ref) { L.err = "Write the agent's name or id."; L.focus = true; render(); return; }
+  L.saving = true; L.err = ""; render();
+  try {
+    await call("/link", { board: S.boardId, card: L.card, kind: "agent", ref });
+  } catch (e) {
+    if (S.linkPick === L) { L.saving = false; L.err = e.message; L.focus = true; render(); }
+    return;
+  }
+  const c = byId(L.card);
+  S.linkPick = null; S.focusCard = L.card;
+  toast(`Linked ${ref} to ${c ? label(c) : L.card}`);
+  await refresh(true);
+}
 function popHTML() {
   let out = "";
   if (S.ask) {
@@ -667,6 +703,12 @@ function popHTML() {
   if (S.move) {
     const c = byId(S.move.id);
     if (c) out += `<div class="bd-pop bd-menu ${shown.move ? "is-still" : ""}" role="menu" data-state="open" aria-label="Move to" style="left:${S.move.x}px;top:${S.move.y}px"><p>Move ${esc(label(c))} to</p>${STAGES.map(({ id, name }, i) => `<button type="button" role="menuitem" data-act="moveto" data-stage="${id}" ${c.column === id ? 'aria-current="true"' : ""}>${glyph(id)}${name}<kbd>${i + 1}</kbd></button>`).join("")}</div>`;
+  }
+  if (S.linkPick) {
+    const L = S.linkPick, still = shown.link ? "is-still" : "", open = unagented();
+    const names = D && D.agents ? [...new Set(Object.values(D.agents).map((a) => a.name).filter(Boolean))] : [];
+    const pickCard = L.fromGroup && open.length > 1 ? `<label class="bd-f"><span>Card</span><select class="pc-select bd-input" id="bd-lp-card">${open.map((c) => `<option value="${esc(c.id)}" ${c.id === L.card ? "selected" : ""}>${esc(label(c))} · ${esc(c.title)}</option>`).join("")}</select></label>` : `<p class="bd-lp-card"><span class="bd-id">${esc(label(byId(L.card) || { id: L.card }))}</span> ${esc((byId(L.card) || {}).title || "")}</p>`;
+    out += `<div class="bd-pop bd-linkpick ${still}" role="dialog" data-state="open" aria-label="Link an agent" style="left:${L.x}px;top:${L.y}px;width:320px"><h3>Link an agent</h3><p>The card then shows the agent's state, and moves to Done when the agent's branch merges.</p>${pickCard}<label class="bd-f"><span>Agent</span><input class="bd-input" id="bd-lp-agent" maxlength="200" list="bd-lp-names" placeholder="Agent name or id" autocomplete="off" spellcheck="false" value="${esc(L.text)}" ${L.err ? 'aria-invalid="true" aria-describedby="bd-lp-err"' : ""}></label><datalist id="bd-lp-names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist><p class="bd-err" id="bd-lp-err" role="alert" style="margin:6px 0 0">${esc(L.err)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="link-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="link-ok" ${L.saving ? 'aria-disabled="true"' : ""}>${L.saving ? "Linking…" : "Link"}</button></div></div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];
@@ -699,7 +741,7 @@ function render() {
   const act = document.activeElement, inRoot = act && root.contains(act);
   const focusId = inRoot && act.id ? act.id : "";
   const caret = focusId && "selectionStart" in act ? [act.selectionStart, act.selectionEnd] : null;
-  const focusCard = S.focusCard || (inRoot && act.matches(".bd-card, .bd-row, .bd-line") ? act.dataset.card : null);
+  const focusCard = S.focusCard || (inRoot && act.matches(".bd-card, .bd-row, .bd-line, .bd-crow") ? act.dataset.card : null);
   const scroll = {};
   root.querySelectorAll("[data-keep]").forEach((el) => { scroll[el.dataset.keep] = [el.scrollTop, el.scrollLeft]; });
 
@@ -711,11 +753,10 @@ function render() {
   const pick = list.length ? `<span class="bd-title-sep" aria-hidden="true">·</span><span class="bd-pick"><span class="bd-pick-size" aria-hidden="true">${esc((list.find((b) => b.id === S.boardId) || list[0]).name)}</span><select class="bd-title-pick" id="bd-board-pick" aria-label="Workspace whose board this is">${list.map((b) => `<option value="${esc(b.id)}" ${b.id === S.boardId ? "selected" : ""}>${esc(b.name)}</option>`).join("")}${places ? `<option value="__add">Turn Board on in another workspace…</option>` : ""}</select>${icon("chev", "bd-pick-chev")}</span>` : "";
   const gear = D && S.boardId && !failed ? `<button class="bd-btn is-icon is-quiet" type="button" data-act="board-settings" aria-label="Board settings" title="Board settings" aria-expanded="${S.setOpen}">${icon("gear")}</button>` : "";
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
-  const idle = !!D && cards().length > 0 && activeCount() === 0 && !S.q && !Object.keys(S.expanded).length && !narrow;
-  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn ${idle ? "" : "is-primary"} ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
+  const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn is-primary ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""} ${(S.open && byId(S.open)) || S.setOpen ? "is-over-panel" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
   root.innerHTML = `<header class="bd-top"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><div class="bd-hero"><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
-  shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
+  shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, link: !!S.linkPick, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
   measure();
@@ -725,16 +766,18 @@ function render() {
   if (S.focusDrawer) target = root.querySelector("#bd-drawer");
   else if (S.setFocus) { target = root.querySelector(S.setFocus); S.setFocus = null; }
   else if (S.ask && (S.ask.focus || focusId === "bd-ask")) target = root.querySelector("#bd-ask");
+  else if (S.linkPick && S.linkPick.focus) target = root.querySelector("#bd-lp-agent");
   else if (S.move && S.move.focus) target = root.querySelector('.bd-menu button:not([aria-current="true"])');
   // The field or button that had the focus, when it is still there; else the card it came from.
   if (!target && focusId && !S.focusCard) target = root.querySelector("#" + CSS.escape(focusId));
-  if (!target && focusCard && !S.open && !S.move && !S.ask) { const k = CSS.escape(focusCard); target = root.querySelector(`.bd-card[data-card="${k}"], .bd-row[data-card="${k}"], .bd-line[data-card="${k}"]`); }
+  if (!target && focusCard && !S.open && !S.move && !S.ask) { const k = CSS.escape(focusCard); target = root.querySelector(`.bd-card[data-card="${k}"], .bd-row[data-card="${k}"], .bd-line[data-card="${k}"], .bd-crow[data-card="${k}"]`); }
   if (target) {
     target.focus({ preventScroll: true });
     if (target.setSelectionRange && target.type !== "button") { const end = target.value.length, c = S.ask && S.ask.focus ? [end, end] : caret || [end, end]; try { target.setSelectionRange(c[0], c[1]); } catch { /* not a text field */ } }
   }
   S.focusDrawer = false; S.focusCard = null;
   if (S.ask) S.ask.focus = false;
+  if (S.linkPick) S.linkPick.focus = false;
   if (S.move) S.move.focus = false;
 }
 
@@ -815,7 +858,7 @@ let drag = null, swallowClick = false;
 const at = (cx, cy) => { const r = root.getBoundingClientRect(); return { x: cx - r.left, y: cy - r.top }; };
 root.addEventListener("pointerdown", (e) => {
   if (e.button !== 0 || isNarrow() || failed) return;
-  const el = e.target.closest(".bd-card");
+  const el = e.target.closest(".bd-card, .bd-crow");
   if (!el || e.target.closest("button,a,input")) return;
   drag = { id: el.dataset.card, sx: e.clientX, sy: e.clientY, el, on: false };
 });
@@ -835,17 +878,17 @@ function startDrag(e) {
   document.body.style.cursor = "grabbing";
 }
 function dragTarget(e) {
-  // Columns take the whole height; stacked stage names split it between them.
-  for (const z of drag.board.querySelectorAll("[data-stage].bd-rail")) {
-    const r = z.getBoundingClientRect();
-    if (e.clientX >= r.left - 7 && e.clientX <= r.right + 7 && e.clientY >= r.top - 4 && e.clientY <= r.bottom + 4) return z;
-  }
+  // Each lane is a box of its own now (D1): Ready sits over Backlog and
+  // Review over Blocked, so the point must fall inside one, give or take a gap.
   for (const z of drag.board.querySelectorAll("[data-stage].bd-lane")) {
     const r = z.getBoundingClientRect();
-    if (e.clientX >= r.left - 7 && e.clientX <= r.right + 7) return z;
+    if (e.clientX >= r.left - 7 && e.clientX <= r.right + 7 && e.clientY >= r.top - 7 && e.clientY <= r.bottom + 7) return z;
   }
   return null;
 }
+// Lanes of cards show where priority puts the card; Doing sorts by
+// attention, Backlog and Done are rows, so the lane itself lights up there.
+const SLOT_LANES = new Set(["ready", "review", "blocked"]);
 function moveDrag(e) {
   const p = at(e.clientX, e.clientY);
   drag.ghost.style.left = p.x - drag.ox + "px"; drag.ghost.style.top = p.y - drag.oy + "px";
@@ -855,14 +898,14 @@ function moveDrag(e) {
   drag.target = z ? z.dataset.stage : null;
   if (!z) return;
   z.classList.add("is-over");
-  if (z.classList.contains("bd-lane") && drag.target !== "done") {
+  if (SLOT_LANES.has(drag.target)) {
     const c = byId(drag.id);
     if (!c || c.column === drag.target) return;
     // Cards have no position of their own: the slot shows where priority puts it.
     const body = z.querySelector(".bd-lane-body");
     const after = inStage(drag.target).find((x) => byPriority(c, x) < 0);
     const before = after ? body.querySelector(`[data-card="${CSS.escape(after.id)}"]`) : null;
-    if (before) body.insertBefore(drag.slot, before); else body.appendChild(drag.slot);
+    if (before) body.insertBefore(drag.slot, before); else body.insertBefore(drag.slot, body.querySelector(".bd-lane-note"));
   }
 }
 window.addEventListener("pointermove", (e) => {
@@ -904,12 +947,19 @@ function act(name, el) {
     case "tab": S.tab = el.dataset.stage; render(); break;
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
     case "view": S.view = el.dataset.view === "list" ? "list" : "board"; S.move = null; if (pageState) pageState.set("view", S.view).catch(() => {}); render(); break;
-    case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); else delete S.expanded[el.dataset.stage]; render(); break;
+    case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); render(); break;
+    case "needs-all": S.needsAll = !S.needsAll; render(); break;
+    case "done-all": S.doneAll = !S.doneAll; render(); break;
+    // Backlog's whole list is the List view, scrolled to Backlog.
+    case "backlog-list": S.view = "list"; S.move = null; if (pageState) pageState.set("view", "list").catch(() => {}); render(); { const g = root.querySelector('.bd-group[data-stage="backlog"]'); if (g) g.scrollIntoView({ block: "start" }); } break;
+    case "link-agent": openLinkPick(el.dataset.id || null, el); break;
+    case "link-ok": commitLinkPick(); break;
+    case "link-cancel": S.focusCard = S.linkPick && S.linkPick.card; S.linkPick = null; render(); break;
     case "keys": S.keysOpen = !S.keysOpen; render(); break;
     case "syncnow": write("/sync", {}, "Syncing with GitHub").then(() => setTimeout(() => refresh(true), 2500)); break;
     case "retry": refresh(true); break;
     // Door P. The call is made inside the click, which is what the host checks.
-    case "agent": { const c = byId(id); if (c && c.assignee) go(places.agent(c.assignee.agent)); break; }
+    case "agent": { const c = byId(id), to = c ? (c.assignee ? c.assignee.agent : V.linkedRef(c)) : null; if (to) go(places.agent(to)); break; }
     case "artifact": if (places && places.artifact) go(places.artifact(el.dataset.ref)); else toast("Open it in Artifacts."); break;
     case "unlink": unlink(S.open, Number(el.dataset.i)); break;
     case "attach": { const inp = root.querySelector("#bd-file"); if (inp) inp.click(); break; }
@@ -981,10 +1031,10 @@ root.addEventListener("click", (e) => {
   const a = e.target.closest("[data-act]");
   if (a) { act(a.dataset.act, a); return; }
   const rail = e.target.closest("[data-rail]");
-  if (rail) { if (rail.dataset.rail === "done") setDoneOpen(true); else S.expanded[rail.dataset.rail] = true; render(); return; }
+  if (rail) { if (rail.dataset.rail === "done") setDoneOpen(true); render(); return; }
   const c = e.target.closest("[data-card]");
   if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; render(); return; }
-  if ((S.keysOpen || S.move) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; render(); }
+  if ((S.keysOpen || S.move || S.linkPick) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; S.linkPick = null; render(); }
 });
 root.addEventListener("submit", (e) => { if (e.target.id === "bd-s-form") { e.preventDefault(); saveSettings(); } });
 // A file picked in Add file, or dropped anywhere on the open card.
@@ -1025,15 +1075,17 @@ root.addEventListener("input", (e) => {
   else if (e.target.id === "bd-note") S.note = e.target.value;
   else if (e.target.id === "bd-step-new") S.stepText = e.target.value;
   else if (e.target.id === "bd-ask") S.askText = e.target.value;
+  else if (e.target.id === "bd-lp-agent" && S.linkPick) S.linkPick.text = e.target.value;
   else if (S.form && e.target.dataset.set) S.form[e.target.dataset.set] = e.target.value;
 });
 function openBoard(id) {
-  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.expanded = {};
+  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.needsAll = false; S.doneAll = false; S.linkPick = null;
   S.setOpen = false; S.form = null;
   if (pageState) pageState.set("board", id).catch(() => {});
 }
 root.addEventListener("change", (e) => {
   if (e.target.id === "bd-ws-pick") { S.wsPick = e.target.value; return; }
+  if (e.target.id === "bd-lp-card" && S.linkPick) { S.linkPick.card = e.target.value; return; }
   if (e.target.id === "bd-s-tpl") { if (S.form) S.form.dispatch_template = e.target.value; return; }
   if (e.target.id !== "bd-board-pick") return;
   // The last choice is not a board: it opens where the Board is turned on.
@@ -1087,7 +1139,7 @@ function grid() {
   const lines = [...root.querySelectorAll(".bd-line")];
   if (lines.length) return [lines]; // the list is one column
   const cols = [];
-  root.querySelectorAll(".bd-lane").forEach((l) => { const c = [...l.querySelectorAll(".bd-card, .bd-row")]; if (c.length) cols.push(c); });
+  root.querySelectorAll(".bd-lane").forEach((l) => { const c = [...l.querySelectorAll(".bd-card, .bd-row, .bd-crow")]; if (c.length) cols.push(c); });
   return cols;
 }
 document.addEventListener("keydown", (e) => {
@@ -1095,6 +1147,7 @@ document.addEventListener("keydown", (e) => {
   const el = document.activeElement, inField = /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName);
   if (e.key === "Escape") {
     if (S.ask) { S.focusCard = S.ask.id; S.ask = null; }
+    else if (S.linkPick) { S.focusCard = S.linkPick.card; S.linkPick = null; }
     else if (S.move) { S.focusCard = S.move.id; S.move = null; }
     else if (S.keysOpen) S.keysOpen = false;
     else if (S.setOpen) { closeSettings(); e.preventDefault(); return; }
@@ -1104,6 +1157,7 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault(); if (el.blur && inField) el.blur(); render(); return;
   }
   if (S.ask && e.key === "Enter" && el.id === "bd-ask") { e.preventDefault(); commitAsk(); return; }
+  if (S.linkPick && e.key === "Enter" && el.id === "bd-lp-agent") { e.preventDefault(); commitLinkPick(); return; }
   if (el.id === "bd-step-new" && e.key === "Enter") { e.preventDefault(); const b = root.querySelector('[data-act="addstep"]'); if (b) b.click(); return; }
   if (el.id === "bd-note" && e.key === "Enter") { e.preventDefault(); const b = root.querySelector('[data-act="note"]'); if (b) b.click(); return; }
   if (S.move && /^[1-6]$/.test(e.key)) { e.preventDefault(); const b = root.querySelectorAll(".bd-menu button")[+e.key - 1]; if (b) b.click(); return; }
@@ -1115,7 +1169,7 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "n" || e.key === "N") { e.preventDefault(); openNew(); return; }
   if (e.key === "/") { const q = root.querySelector("#bd-q"); if (q) { e.preventDefault(); q.focus(); } return; }
   if (e.key === "?") { e.preventDefault(); S.keysOpen = !S.keysOpen; render(); return; }
-  const cur = el.closest ? el.closest(".bd-card, .bd-row, .bd-line") : null;
+  const cur = el.closest ? el.closest(".bd-card, .bd-row, .bd-line, .bd-crow") : null;
   if ((e.key === " " || e.key === "Enter") && cur && el === cur) { e.preventDefault(); S.open = cur.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; render(); return; }
   if ((e.key === "m" || e.key === "M") && cur && byId(cur.dataset.card) && !failed) {
     e.preventDefault();
@@ -1127,7 +1181,7 @@ document.addEventListener("keydown", (e) => {
     // Under the line when there is room, else above it: never over its neighbours' text.
     const below = at(0, r.bottom).y + 4, y = !line ? p.y : below + H <= root.clientHeight - 8 ? below : at(0, r.top).y - H + 16;
     S.move = { id: cur.dataset.card, focus: true, x: Math.max(16, x), y: Math.max(16, Math.min(root.clientHeight - H - 16, y)) };
-    S.ask = null; render(); return;
+    S.ask = null; S.linkPick = null; render(); return;
   }
   if (!["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) || S.open || S.setOpen) return;
   const cols = grid();
@@ -1182,11 +1236,11 @@ async function refresh(force) {
 }
 
 theme && theme.onChange(() => render());
-let wasNarrow = isNarrow(), wasFolds = foldSig();
+let wasNarrow = isNarrow();
 new ResizeObserver(() => {
   if (!visible()) return;
-  const n = isNarrow(), f = foldSig();
-  if (n !== wasNarrow || f !== wasFolds) { wasNarrow = n; wasFolds = f; S.move = null; S.ask = null; render(); }
+  const n = isNarrow();
+  if (n !== wasNarrow) { wasNarrow = n; S.move = null; S.ask = null; S.linkPick = null; render(); }
   else measure();
 }).observe(root);
 
@@ -1197,12 +1251,12 @@ setInterval(() => { if (!document.hidden && visible()) refresh(false); }, POLL_M
 // Shown again after the app had put it away: draw what was held back and read at once.
 new IntersectionObserver((entries) => {
   if (!entries.some((e) => e.isIntersecting) || !visible()) return;
-  wasNarrow = isNarrow(); wasFolds = foldSig();
+  wasNarrow = isNarrow();
   if (dirty) render();
   refresh(false);
 }).observe(root);
 // Times on the page ("12 min", the claim ring) move even when the store does not.
-setInterval(() => { if (!document.hidden && visible() && D && !S.ask && !S.move) render(); }, TICK_MS);
+setInterval(() => { if (!document.hidden && visible() && D && !S.ask && !S.move && !S.linkPick) render(); }, TICK_MS);
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(false); });
 window.addEventListener("focus", () => refresh(false));
 window.__board = { state: S, data: () => D, refresh };

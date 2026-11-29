@@ -14,7 +14,7 @@
     "merge:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.15.1",
+  "version": "0.16.0",
   "apiVersion": 25,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",

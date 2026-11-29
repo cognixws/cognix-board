@@ -13,7 +13,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 25, 0.15.0): `board` capability (10 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
+| `picode-extension.json` | Manifest (apiVersion 25, 0.16.0): `board` capability (10 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
 | `execute.mjs` | The executor: hands each of the 10 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 10 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -21,7 +21,7 @@ commitment.
 | `rules.mjs` | The domain rules both callers share: columns, leases and their renewal, WIP cap, merge rule, edit, decision cards (`node --test rules.test.mjs`; the 0.15.0 rows in `follow.test.mjs` and `edit.test.mjs`) |
 | `github.mjs` | GitHub Issues provider: fetch, upsert by external id, mirror notes back (`node --test github.test.mjs`) |
 | `process.mjs` | Sync tick (each board its own repository); `/status`, and the live page's `GET /board` (the store, each board's settings and GitHub sync, the agents the cards name) plus page writes (`/card`, `/move`, `/comment`, `/release`, `/sync`, `/settings`, `/sync-board`) through the shared rules; `GET /templates` for the settings panel; GitHub wired, Linear/Jira next |
-| `ui/board.html`, `board.css`, `board.js`, `marks/` | The live page (v2): what needs the person on top, a stage with no cards as only its name, one card anatomy (state, title, latest note, agent, time left on the claim), details in a drawer, drag with Undo, and a List view of the same cards as lines grouped by stage. Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
+| `ui/board.html`, `board.css`, `board.js`, `view.js`, `marks/` | The live page (v2, laid out by the 0.16.0 UX study in `docs/ux-study/`): what needs the person on top (three rows, then Show all), four tracks (Ready over Backlog, Doing, Review over Blocked, Done's recent rows), one state language shared with the app sidebar, Doing by attention, one card anatomy (state, title, latest note, who, time left on the claim), details in a drawer, drag with Undo, and a List view of the same cards as lines grouped by stage. `view.js` holds the words and the order as pure functions (`view.test.mjs`). Reads `GET /board` every 5 s and on focus, writes through the shared rules; claims stay agent verbs (it only returns an expired claim to Ready) |
 | `skills/board/SKILL.md` | Operator guide injected into agents that take the skill |
 
 ## Each board's settings (0.9.0)
@@ -124,7 +124,7 @@ link (the host answers with that agent's own branch), else, in Review
 only, the agent holding it. A claim alone starts no watch in Doing; in Doing and Blocked, on a board with controllers, only a link a controller or the person added counts (any agent may link, so an outside agent's link must not close a card); two cards linked to one agent move on the same merge; and
 the rule that protects every move stays: a card moves only after the Board
 saw its branch not merged. The page shows a linked agent's live state on
-the card and in its links (Working, Answered, Needs you, Stopped) from
+the card and in its links (Working, Idle, Asking you, Stopped, the words of 0.16.0) from
 the same `agents:read` list as a holder's; an agent link keeps the list
 fresh (a few seconds) like a claim does. What the API does not give is in
 [open-items.md](open-items.md).
