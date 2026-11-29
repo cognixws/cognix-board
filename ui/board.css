@@ -218,6 +218,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-lane.is-doing .bd-lane-note, .bd-lane.is-doing .bd-slot { grid-column: 1 / -1; }
 /* Rows that fill their lane (Backlog, Done shown whole) scroll inside it. */
 .bd-lane.is-backlog .bd-lane-body, .bd-lane.is-done .bd-lane-body { overflow: hidden; }
+.bd-lane.is-done { min-height: 0; }
 .bd-lane-body > .is-scroll-box { display: flex; flex-direction: column; min-height: 0; flex: 0 1 auto; }
 .bd-crows.is-scroll-box .bd-crows-in, .bd-done.is-scroll-box .bd-crows-in { flex: 0 1 auto; min-height: 0; overflow-y: auto; scrollbar-width: thin; }
 .bd-glyph { width: 16px; height: 16px; flex: none; display: block; }
@@ -510,6 +511,15 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
    four columns, the state column tightens and the title takes two lines. */
 @container bd (max-width: 1180px) {
   .bd-board { grid-template-columns: 232px minmax(240px, 1fr) 232px 192px; }
+}
+/* The app with its Inspector open: Done goes under Review and Blocked, so
+   no track hides behind a sideways scroll. */
+@container bd (max-width: 1000px) {
+  .bd-board { grid-template-columns: minmax(184px, 232px) minmax(200px, 1fr) minmax(184px, 232px); grid-template-rows: minmax(0, 1fr) minmax(0, auto); }
+  .bd-board > .bd-track.is-queue { grid-column: 1; grid-row: 1 / 3; }
+  .bd-board > .bd-lane.is-doing { grid-column: 2; grid-row: 1 / 3; }
+  .bd-board > .bd-track.is-wait { grid-column: 3; grid-row: 1; }
+  .bd-board > .bd-lane.is-done { grid-column: 3; grid-row: 2; max-height: 260px; }
 }
 @container bd (max-width: 960px) {
   .bd-seg.is-view span { display: none; }

@@ -67,7 +67,9 @@ function stateOf(c, ctx) {
   if (c.column === "doing") {
     const ref = linkedRef(c);
     if (!ref) return S.none();
-    return liveState(ctx.agent(ref), ctx.failed) || S.linked();
+    const a = ctx.agent(ref);
+    if (!ctx.failed && ctx.hostKnows && !a.known) return S.removed();
+    return liveState(a, ctx.failed) || S.linked();
   }
   if (c.column === "review") return S.review(since(c.updatedAt, now));
   if (c.column === "blocked") {

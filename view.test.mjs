@@ -94,6 +94,8 @@ test("an agent link alone shows that agent's live state", () => {
   assert.equal(V.stateOf(card("c2", "doing", { links: [{ kind: "agent", ref: "w" }, { kind: "agent", ref: "n" }] }), ctx()).word, "Asking you");
   // Linked but the page cannot see the agent: it says linked, never No agent.
   assert.equal(V.stateOf(card("c3", "doing", linked("w")), ctx({ failed: true })).word, "Linked");
+  // A linked agent the host no longer lists reads as a removed holder does.
+  assert.equal(V.stateOf(card("c4", "doing", linked("zz")), ctx()).word, "Agent removed");
 });
 
 test("Doing with no holder and no agent link is No agent", () => {

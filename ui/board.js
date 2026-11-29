@@ -260,9 +260,9 @@ function cardHTML(c) {
 }
 // One line for a card that needs no more (a Backlog row, a Doing card no
 // agent has): its mark, title, priority and id. It opens and moves as a card does.
-function crowHTML(c, lead) {
+function crowHTML(c, lead, said) {
   const open = S.open === c.id || (S.move && S.move.id === c.id);
-  return `<div class="bd-crow ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}">${lead}<span class="bd-crow-title">${esc(c.title)}</span><span class="bd-pri-slot">${priHTML(c)}</span><span class="bd-id">${esc(label(c))}</span></div>`;
+  return `<div class="bd-crow ${open ? "is-open" : ""} ${S.fresh === c.id ? "is-new" : ""}" data-card="${esc(c.id)}" tabindex="0" role="button" aria-label="${esc(c.title)}${said ? ", " + said : ""}">${lead}<span class="bd-crow-title">${esc(c.title)}</span><span class="bd-pri-slot">${priHTML(c)}</span><span class="bd-id">${esc(label(c))}</span></div>`;
 }
 // What the card holds, as counts: a count that is zero is absent.
 function countsHTML(c) {
@@ -310,8 +310,8 @@ function emptyHTML(st) {
 // group of lines with one action.
 function doingHTML(list) {
   return V.attention(list, ctx()).map((g) => {
-    const head = `<div class="bd-glead"><span>${esc(g.name)} · ${g.cards.length}</span>${g.group === 1 && !failed ? `<button class="bd-link" type="button" data-act="link-agent">Link an agent</button>` : ""}</div>`;
-    if (g.group === 1) return head + `<div class="bd-panel bd-crows is-wide">${g.cards.map((c) => crowHTML(c, icon("noagent", "bd-crow-lead"))).join("")}</div>`;
+    const head = `<div class="bd-glead" role="heading" aria-level="3"><span>${esc(g.name)} · ${g.cards.length}</span>${g.group === 1 && !failed ? `<button class="bd-link" type="button" data-act="link-agent">Link an agent</button>` : ""}</div>`;
+    if (g.group === 1) return head + `<div class="bd-panel bd-crows is-wide">${g.cards.map((c) => crowHTML(c, icon("noagent", "bd-crow-lead"), "No agent")).join("")}</div>`;
     return head + g.cards.map(cardHTML).join("");
   }).join("");
 }
@@ -322,7 +322,7 @@ function backlogHTML(list) {
 function doneLaneHTML(list) {
   const d = V.doneTrack(list, Date.now(), S.doneAll);
   const more = d.total > V.DONE_ROWS ? `<button class="bd-foot-link" type="button" data-act="done-all" aria-expanded="${S.doneAll}">${S.doneAll ? "Show recent" : `Show all ${d.total}`}</button>` : "";
-  return `<div class="bd-panel bd-done ${S.doneAll ? "is-scroll-box" : ""}"><div class="bd-crows-in" data-keep="done">${d.rows.map(doneRowHTML).join("")}</div>${more}</div>`;
+  return `<div class="bd-panel bd-done is-scroll-box"><div class="bd-crows-in" data-keep="done">${d.rows.map(doneRowHTML).join("")}</div>${more}</div>`;
 }
 function laneHTML(st, current) {
   const list = inStage(st);
@@ -341,7 +341,7 @@ function laneHTML(st, current) {
 // six stages; only the page groups them.
 function tracksHTML(current) {
   const lane = (st) => laneHTML(st, st === current);
-  return `<div class="bd-track is-queue">${lane("ready")}${lane("backlog")}</div>${lane("doing")}<div class="bd-track is-wait">${lane("review")}${lane("blocked")}</div>${lane("done")}`;
+  return `<div class="bd-track is-queue" data-keep="queue">${lane("ready")}${lane("backlog")}</div>${lane("doing")}<div class="bd-track is-wait" data-keep="wait">${lane("review")}${lane("blocked")}</div>${lane("done")}`;
 }
 
 function boardHTML() {
@@ -706,6 +706,8 @@ function popHTML() {
   }
   if (S.linkPick) {
     const L = S.linkPick, still = shown.link ? "is-still" : "", open = unagented();
+    // The chosen card stays in the list even if a refresh linked it meanwhile.
+    if (!open.some((c) => c.id === L.card) && byId(L.card)) open.unshift(byId(L.card));
     const names = D && D.agents ? [...new Set(Object.values(D.agents).map((a) => a.name).filter(Boolean))] : [];
     const pickCard = L.fromGroup && open.length > 1 ? `<label class="bd-f"><span>Card</span><select class="pc-select bd-input" id="bd-lp-card">${open.map((c) => `<option value="${esc(c.id)}" ${c.id === L.card ? "selected" : ""}>${esc(label(c))} · ${esc(c.title)}</option>`).join("")}</select></label>` : `<p class="bd-lp-card"><span class="bd-id">${esc(label(byId(L.card) || { id: L.card }))}</span> ${esc((byId(L.card) || {}).title || "")}</p>`;
     out += `<div class="bd-pop bd-linkpick ${still}" role="dialog" data-state="open" aria-label="Link an agent" style="left:${L.x}px;top:${L.y}px;width:320px"><h3>Link an agent</h3><p>The card then shows the agent's state, and moves to Done when the agent's branch merges.</p>${pickCard}<label class="bd-f"><span>Agent</span><input class="bd-input" id="bd-lp-agent" maxlength="200" list="bd-lp-names" placeholder="Agent name or id" autocomplete="off" spellcheck="false" value="${esc(L.text)}" ${L.err ? 'aria-invalid="true" aria-describedby="bd-lp-err"' : ""}></label><datalist id="bd-lp-names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist><p class="bd-err" id="bd-lp-err" role="alert" style="margin:6px 0 0">${esc(L.err)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="link-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="link-ok" ${L.saving ? 'aria-disabled="true"' : ""}>${L.saving ? "Linking…" : "Link"}</button></div></div>`;
@@ -874,14 +876,18 @@ function startDrag(e) {
   root.appendChild(g); drag.ghost = g;
   drag.el.classList.add("is-source");
   b.classList.add("is-dragging"); drag.board = b;
+  // The lanes where they stood when the drag began: a slot that opens in
+  // Ready or Review pushes the lane under it down, and a live hit test
+  // would then drop the card in the lane above (Ready over Backlog, Review
+  // over Blocked).
+  drag.lanes = [...b.querySelectorAll("[data-stage].bd-lane")].map((z) => ({ z, r: z.getBoundingClientRect() }));
   drag.slot = document.createElement("div"); drag.slot.className = "bd-slot"; drag.slot.style.height = rc.height + "px";
   document.body.style.cursor = "grabbing";
 }
 function dragTarget(e) {
   // Each lane is a box of its own now (D1): Ready sits over Backlog and
   // Review over Blocked, so the point must fall inside one, give or take a gap.
-  for (const z of drag.board.querySelectorAll("[data-stage].bd-lane")) {
-    const r = z.getBoundingClientRect();
+  for (const { z, r } of drag.lanes) {
     if (e.clientX >= r.left - 7 && e.clientX <= r.right + 7 && e.clientY >= r.top - 7 && e.clientY <= r.bottom + 7) return z;
   }
   return null;
@@ -1033,7 +1039,7 @@ root.addEventListener("click", (e) => {
   const rail = e.target.closest("[data-rail]");
   if (rail) { if (rail.dataset.rail === "done") setDoneOpen(true); render(); return; }
   const c = e.target.closest("[data-card]");
-  if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; render(); return; }
+  if (c && !e.target.closest(".bd-pop") && !e.target.closest(".bd-drawer")) { S.setOpen = false; S.form = null; S.open = c.dataset.card; S.note = ""; S.stepText = ""; S.focusDrawer = true; S.keysOpen = false; S.move = null; S.linkPick = null; render(); return; }
   if ((S.keysOpen || S.move || S.linkPick) && !e.target.closest(".bd-pop")) { S.keysOpen = false; S.move = null; S.linkPick = null; render(); }
 });
 root.addEventListener("submit", (e) => { if (e.target.id === "bd-s-form") { e.preventDefault(); saveSettings(); } });
@@ -1139,7 +1145,11 @@ function grid() {
   const lines = [...root.querySelectorAll(".bd-line")];
   if (lines.length) return [lines]; // the list is one column
   const cols = [];
-  root.querySelectorAll(".bd-lane").forEach((l) => { const c = [...l.querySelectorAll(".bd-card, .bd-row, .bd-crow")]; if (c.length) cols.push(c); });
+  // One column per track as the eye reads it: Ready then Backlog, Doing,
+  // Review then Blocked, Done. On the phone only the open stage shows.
+  const board = root.querySelector("#bd-board");
+  if (!board) return cols;
+  for (const t of board.children) { const c = [...t.querySelectorAll(".bd-card, .bd-row, .bd-crow")].filter((x) => x.offsetParent !== null); if (c.length) cols.push(c); }
   return cols;
 }
 document.addEventListener("keydown", (e) => {

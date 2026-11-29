@@ -7,9 +7,10 @@ The page, rebuilt on the UX study the owner accepted (D1–D10 of
 Nothing in the store, the tools or the process changed.
 
 - **Four tracks, not six lanes sized by card count (D1).** Ready over a
-  compact Backlog list ("Open all N in List"), Doing the widest with two card
-  columns, Review over Blocked, and a narrow Done of the six latest rows with
-  "N this week" and "Show all". Empty lanes stay open and never fold (D9).
+  compact Backlog list ("Open all N in List"), Doing the widest (two card columns
+  once it is about 480 px wide), Review over Blocked, and a narrow Done of the six latest rows with
+  "N this week" and "Show all" (under Review and Blocked when the page is
+  under 1000 px). Empty lanes stay open and never fold (D9).
 - **WIP in words (D2):** the Doing head reads "3 agents · limit 2" (the claims
   the rule counts) and turns into an amber pill over the limit.
 - **One state language, the app sidebar's (D3, D4):** a shape and a word for
