@@ -156,6 +156,17 @@ function agentById(id) {
   return { known: true, name: a.name || id, cli, cliName: (CLIS[cli] || [a.cli || ""])[0], state: a.state || "", running: !!a.running };
 }
 const agentOf = (c) => (c.assignee ? agentById(c.assignee.agent) : null);
+// The agent a card is linked to (its last agent link), and its live state in
+// the words the card uses: working, answered, needs you, stopped. Without the
+// host's answer the state is not known and nothing is claimed.
+const linkedOf = (c) => { const l = linksOf(c).filter((x) => x.kind === "agent").at(-1); return l ? agentById(l.ref) : null; };
+function liveOf(a) {
+  if (!a || !a.known || failed) return null;
+  if (a.state === "needs-you") return { cls: "is-ask", word: "Needs you" };
+  if (a.state === "working" || a.state === "compacting") return { cls: "is-run", word: "Working" };
+  if (!a.running) return { cls: "", word: "Stopped" };
+  return { cls: "", word: "Answered" };
+}
 // The agents that control cards with the tools (setting `controllers`). The
 // person moves any card here, so the drawer says it of agents only, and only
 // on a board that names them.
@@ -187,6 +198,8 @@ function stateOf(c) {
     if (!a.running) return { cls: "", word: "Not running" };
     return { cls: "", word: "Idle" };
   }
+  const live = c.column === "doing" ? liveOf(linkedOf(c)) : null;
+  if (live) return live;
   if (c.column === "doing") return { cls: "", word: "No agent yet" };
   if (c.column === "review") return { cls: "is-ask", word: "Ready for review", time: ago(c.updatedAt) };
   if (c.column === "blocked") {
@@ -246,8 +259,9 @@ function cardHTML(c) {
   const note = a && a.state !== "needs-you" && (c.column === "review" || (c.column === "doing" && leaseOK(c))) ? liveNote(c) : null;
   const top = `<div class="bd-card-top">${s ? stateHTML(s) : chipsHTML(c)}<span class="bd-card-meta"><span class="bd-id">${esc(label(c))}</span>${priHTML(c)}</span></div>`;
   let foot = "";
-  const counts = countsHTML(c);
-  if (a) {
+  const counts = countsHTML(c), la = a ? null : linkedOf(c);
+  if (la && la.known && !failed) foot = `<div class="bd-card-foot">${whoHTML(la)}<span class="bd-foot-end">${counts}</span></div>`;
+  else if (a) {
     const ms = Date.parse(c.assignee.leaseUntil) - Date.now();
     const time = c.column === "doing" && ms > 0 && !failed ? `<span class="bd-lease" title="${esc(a.name)} holds this card for ${rel(ms)} more">${ringHTML(c)}${rel(ms)} left</span>` : "";
     foot = `<div class="bd-card-foot">${whoHTML(a)}<span class="bd-foot-end">${counts}${time}</span></div>`;
@@ -523,11 +537,16 @@ function checklistHTML(c) {
 // The card's links: an artifact opens in its viewer (door P), an address in
 // the browser, a branch and a merge are named. The section is absent while
 // the card has none.
-const LINK_ICON = { artifact: "doc", url: "out", branch: "branch", merge: "commit" };
+const LINK_ICON = { artifact: "doc", url: "out", branch: "branch", merge: "commit", agent: "link" };
 function linkMain(l) {
   const glyph = icon(l.kind === "artifact" && /\.(png|jpe?g|gif|webp|svg)$/i.test(l.title || "") ? "image" : LINK_ICON[l.kind] || "link");
   const title = esc(l.title || l.ref);
   if (l.kind === "artifact" && places) return `<button class="bd-lk-main" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${glyph}<span class="bd-lk-title">${title}</span></button>`;
+  if (l.kind === "agent") {
+    const a = agentById(l.ref), live = liveOf(a);
+    const name = esc(a.known ? a.name : l.title || l.ref);
+    return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">${name}${live ? ` · ${esc(live.word)}` : ""}</span></span>`;
+  }
   if (l.kind === "url") return `<a class="bd-lk-main" href="${esc(l.ref)}" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">${title}</span></a>`;
   // A merge says what it is: a bare commit means nothing to most people.
   if (l.kind === "merge") return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">Merged as <span class="is-code">${esc(shortRev(l.ref))}</span></span></span>`;

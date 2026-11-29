@@ -3,7 +3,7 @@
 // built"):
 //
 //   card                                  host answers                     outcome
-//   not in Review                         —                                not asked
+//   not in Review, Doing or Blocked       —                                not asked (0.15.0: Doing and Blocked watch what the card names; see follow.test.mjs)
 //   Review, no branch link, no holder     —                                not asked
 //   Review, a branch link                 —                                asked about the last branch link
 //   Review, no link, a holder             —                                asked about the holder's own branch
@@ -128,15 +128,15 @@ test("row: the host saying nothing (away, an older host) changes nothing", async
   assert.equal(JSON.stringify(load(dir)), before);
 });
 
-test("row: a card moved out of Review drops its watch", async () => {
+test("row: a card moved out of the watched columns (here to Ready) drops its watch", async () => {
   const dir = seeded({ "001": {} });
   await tick(dir, host(open).read);
   const store = load(dir);
-  store.boards[WS].cards["001"].column = "blocked";
+  store.boards[WS].cards["001"].column = "ready";
   save(dir, store);
   await tick(dir, host(landed).read);
   assert.equal(cardOf(dir).mergeWatch, undefined);
-  assert.equal(cardOf(dir).column, "blocked");
+  assert.equal(cardOf(dir).column, "ready");
 });
 
 test("row: a card moved out of Review while the host was being asked is not moved by the Board", async () => {
