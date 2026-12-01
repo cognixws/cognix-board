@@ -16,7 +16,7 @@
 //   merge.landed     the branch         other columns     nothing (the minute's read watches the same three)
 //   agent.started    the agent/branch   Backlog, Ready (not a decision card)  Doing (observed; the Doing limit is for claims, not for work that began)
 //   agent.started    the agent/branch   other             nothing (a card in Review or Blocked is the person's to move)
-//   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip (every time when it has no tip)
+//   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip (an agent with no tip: once, ever)
 //   agent.answered   the agent/branch   Done              nothing
 //   any              no card follows    —                 nothing
 //
@@ -79,7 +79,7 @@ export function applyWork(store, ev, now) {
       if (card.column === "done") continue;
       const tip = String(ev.tip || "").slice(0, 12);
       const key = `${ev.agentId}@${tip}`;
-      if (tip && card.history.some((h) => h.kind === "note" && h.answered === key)) continue;
+      if (card.history.some((h) => h.kind === "note" && h.answered === key)) continue;
       const where = ev.branch ? ` on ${ev.branch}${tip ? ` at ${tip}` : ""}` : "";
       card.updatedAt = now;
       card.history.push({ at: now, by: "board", kind: "note", event: `note: ${`the agent answered${where}`.slice(0, NOTE_MAX)}`, answered: key, observed: true });
@@ -92,8 +92,20 @@ export function applyWork(store, ev, now) {
 // One pass: read what happened since the cursor and apply it. `call` is the
 // Host API call (path) -> body; it throws when the host cannot answer, and
 // then the cursor stays where it was.
+let running = false;
 export async function workTick(dir, call, now = () => new Date().toISOString()) {
+  // One pass at a time: a slow read must not overlap the next tick and apply
+  // the same events twice.
+  if (running) return { events: 0, changed: 0 };
+  running = true;
+  try { return await pass(dir, call, now); } finally { running = false; }
+}
+
+async function pass(dir, call, now) {
   const cursor = readCursor(dir);
+  // Settings not moved yet (mergeTick's rule): nothing is applied, so nothing
+  // is read; the cursor stays and the events wait.
+  if (cursor !== null && !load(dir).settingsMoved) return { events: 0, changed: 0 };
   if (cursor === null) {
     const first = await call("/api/ext/v1/work");
     if (Number.isSafeInteger(first?.cursor)) writeCursor(dir, first.cursor);
@@ -105,9 +117,6 @@ export async function workTick(dir, call, now = () => new Date().toISOString()) 
   let changed = 0;
   if (events.length) {
     const store = load(dir);
-    // A store whose settings were not moved yet applies nothing (mergeTick's
-    // rule), and keeps the cursor, so the events are read again later.
-    if (!store.settingsMoved) return { events: 0, changed: 0 };
     for (const ev of events) changed += applyWork(store, ev, now());
     if (changed) save(dir, store);
   }

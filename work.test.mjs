@@ -111,7 +111,7 @@ test("agent.answered leaves one note per agent and tip, never on a Done card", (
   assert.match(notes[0].event, /^note: the agent answered on feat at aaaaaaaaaaaa$/);
   assert.equal(apply(dir, agentEv("agent.answered", { tip: MERGE })), 1);
   assert.equal(apply(dir, agentEv("agent.answered", { tip: "" })), 1);
-  assert.equal(apply(dir, agentEv("agent.answered", { tip: "" })), 1, "no tip, no dedupe");
+  assert.equal(apply(dir, agentEv("agent.answered", { tip: "" })), 0, "no tip: one note ever, not one per turn");
   assert.equal(cardOf(dir, "002").history.length, 0);
 });
 
@@ -147,15 +147,31 @@ test("workTick: events are applied and the cursor advances; a reset only replace
   assert.equal(cardOf(dir2).column, "doing");
 });
 
+test("workTick: a second pass while one runs does nothing", async () => {
+  const dir = seeded({ "001": {} });
+  writeCursor(dir, 1);
+  let release; const slow = new Promise((r) => { release = r; });
+  let calls = 0;
+  const first = workTick(dir, async () => { calls++; await slow; return { events: [landedEv()], cursor: 2 }; }, () => NOW);
+  const second = await workTick(dir, async () => { calls++; return { events: [], cursor: 2 }; }, () => NOW);
+  assert.deepEqual(second, { events: 0, changed: 0 });
+  release();
+  assert.deepEqual(await first, { events: 1, changed: 1 });
+  assert.equal(calls, 1);
+});
+
 test("workTick: a host that fails leaves the cursor and the cards; a store not moved applies nothing", async () => {
   const dir = seeded({ "001": {} });
   writeCursor(dir, 5);
   await assert.rejects(workTick(dir, async () => { throw new Error("away"); }, () => NOW), /away/);
+  // A failed pass does not wedge the next one.
   assert.equal(readCursor(dir), 5);
   const dir2 = seeded({ "001": {} }, { moved: false });
   writeCursor(dir2, 5);
-  const r = await workTick(dir2, async () => ({ events: [landedEv()], cursor: 6 }), () => NOW);
+  let asked = 0;
+  const r = await workTick(dir2, async () => { asked++; return { events: [landedEv()], cursor: 6 }; }, () => NOW);
   assert.equal(r.changed, 0);
+  assert.equal(asked, 0, "nothing is read while settings are not moved");
   assert.equal(readCursor(dir2), 5, "the cursor waits, the events are read again");
   assert.equal(cardOf(dir2).column, "doing");
 });
