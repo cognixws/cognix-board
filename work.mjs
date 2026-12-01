@@ -6,18 +6,17 @@
 //   merge.landed    {workspaceIds, branch, tip, revision, method}
 //   agent.started   {agentId, workspaceId, branch, tip}
 //   agent.answered  {agentId, workspaceId, branch, tip}   (its turn ended)
-//   agent.stopped   (not used: a stop moves no card)
 //
 // What each does to a card. A card "follows" a branch when its last
 // trusted branch link names it, and an agent when it links that agent (by
 // id) or that agent's branch (rules.mjs trustedLinks).
 //
 //   event            card follows       column            outcome
-//   merge.landed     the branch         any but Done      Done, "merge <revision>", by Board, the merge linked
-//   merge.landed     the branch         Done              nothing
-//   agent.started    the agent/branch   Backlog, Ready    Doing (observed; the Doing limit is for claims, not for work that began)
+//   merge.landed     the branch         Doing, Review, Blocked  Done, "merge <revision>", by Board, the merge linked
+//   merge.landed     the branch         other columns     nothing (the minute's read watches the same three)
+//   agent.started    the agent/branch   Backlog, Ready (not a decision card)  Doing (observed; the Doing limit is for claims, not for work that began)
 //   agent.started    the agent/branch   other             nothing (a card in Review or Blocked is the person's to move)
-//   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip
+//   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip (every time when it has no tip)
 //   agent.answered   the agent/branch   Done              nothing
 //   any              no card follows    —                 nothing
 //
@@ -26,7 +25,7 @@
 // missed in between is found by the minute's read (mergeTick), which stays.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { load, save, trustedLinks, landCard } from "./rules.mjs";
+import { load, save, trustedLinks, landCard, MERGE_WATCH, isDecision } from "./rules.mjs";
 
 const NOTE_MAX = 300;
 const cursorFile = (dir) => join(dir, "work-cursor.json");
@@ -63,13 +62,13 @@ export function applyWork(store, ev, now) {
     const revision = String(ev.revision || ev.tip || "");
     if (!/^[0-9a-f]{7,64}$/i.test(revision)) return 0;
     for (const { card } of followers(store, ev, true)) {
-      if (card.column === "done") continue;
+      if (!MERGE_WATCH.includes(card.column)) continue;
       landCard(card, ev.branch, revision, now);
       changed++;
     }
   } else if (ev.type === "agent.started") {
     for (const { card } of followers(store, ev, false)) {
-      if (card.column !== "backlog" && card.column !== "ready") continue;
+      if ((card.column !== "backlog" && card.column !== "ready") || isDecision(card)) continue;
       card.column = "doing";
       card.updatedAt = now;
       card.history.push({ at: now, by: "board", kind: "moved", event: "moved to doing: the agent started", to: "doing", reason: "agent started", observed: true, agent: ev.agentId });
@@ -80,7 +79,7 @@ export function applyWork(store, ev, now) {
       if (card.column === "done") continue;
       const tip = String(ev.tip || "").slice(0, 12);
       const key = `${ev.agentId}@${tip}`;
-      if (card.history.some((h) => h.kind === "note" && h.answered === key)) continue;
+      if (tip && card.history.some((h) => h.kind === "note" && h.answered === key)) continue;
       const where = ev.branch ? ` on ${ev.branch}${tip ? ` at ${tip}` : ""}` : "";
       card.updatedAt = now;
       card.history.push({ at: now, by: "board", kind: "note", event: `note: ${`the agent answered${where}`.slice(0, NOTE_MAX)}`, answered: key, observed: true });
@@ -106,11 +105,11 @@ export async function workTick(dir, call, now = () => new Date().toISOString()) 
   let changed = 0;
   if (events.length) {
     const store = load(dir);
-    // A store whose settings were not moved yet applies nothing (mergeTick's rule).
-    if (store.settingsMoved) {
-      for (const ev of events) changed += applyWork(store, ev, now());
-      if (changed) save(dir, store);
-    }
+    // A store whose settings were not moved yet applies nothing (mergeTick's
+    // rule), and keeps the cursor, so the events are read again later.
+    if (!store.settingsMoved) return { events: 0, changed: 0 };
+    for (const ev of events) changed += applyWork(store, ev, now());
+    if (changed) save(dir, store);
   }
   if (out.cursor !== cursor) writeCursor(dir, out.cursor);
   return { events: events.length, changed };

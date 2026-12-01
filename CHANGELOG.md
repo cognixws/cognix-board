@@ -8,8 +8,10 @@ COGNIX[WS] with apiVersion 28.
 
 - **Done when a merge lands, at once.** A card whose last branch link names
   a branch that landed (a local merge, or a GitHub squash or rebase) moves to
-  Done with "merge <revision>", the commit the target took. The minute's
-  read stays for merges COGNIX[WS] did not see.
+  Done with "merge <revision>", the commit the target took. Merges
+  COGNIX[WS] did not see as an event (by hand, `make land`, GitHub's merge
+  queue) are found by the minute's read, which sees them only when git can
+  tell the branch is in the target (not a squash or rebase).
 - **Doing when the agent starts.** A Backlog or Ready card that links the
   agent (or its branch) moves to Doing when the agent starts.
 - **A note when the agent answers.** A card that follows the agent gets one

@@ -16,7 +16,7 @@
 //   workTick: events                                     applied, cursor advances
 //   workTick: reset                                       cursor replaced, nothing applied
 //   workTick: host fails                                  throws, cursor stays
-//   workTick: store not moved (pre-0.9)                  nothing applied, cursor advances
+//   workTick: store not moved (pre-0.9)                  nothing applied, cursor stays
 import { test, after } from "node:test";
 import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -52,8 +52,9 @@ const landedEv = (extra) => ({ type: "merge.landed", workspaceIds: [WS], branch:
 const agentEv = (type, extra) => ({ type, agentId: "worker-1", workspaceId: WS, branch: "feat", tip: TIP, ...extra });
 
 test("merge.landed moves the card that follows the branch to Done with the merge", () => {
-  const dir = seeded({ "001": {}, "002": { column: "review" }, "003": { column: "ready" } });
+  const dir = seeded({ "001": {}, "002": { column: "review" }, "003": { column: "blocked" }, "004": { column: "ready" } });
   assert.equal(apply(dir, landedEv()), 3);
+  assert.equal(cardOf(dir, "004").column, "ready");
   for (const id of ["001", "002", "003"]) {
     const c = cardOf(dir, id);
     assert.equal(c.column, "done");
@@ -90,8 +91,10 @@ test("agent.started moves a Ready or Backlog card that names the agent or its br
     "003": { column: "review" },
     "004": { column: "blocked" },
     "005": { column: "ready", links: [L("agent", "worker-9")] },
+    "006": { column: "ready", labels: ["decision"] },
   });
   assert.equal(apply(dir, agentEv("agent.started")), 2);
+  assert.equal(cardOf(dir, "006").column, "ready");
   assert.equal(cardOf(dir, "001").column, "doing");
   assert.equal(cardOf(dir, "002").column, "doing");
   assert.equal(cardOf(dir, "001").history.at(-1).by, "board");
@@ -107,6 +110,8 @@ test("agent.answered leaves one note per agent and tip, never on a Done card", (
   assert.equal(notes.length, 1);
   assert.match(notes[0].event, /^note: the agent answered on feat at aaaaaaaaaaaa$/);
   assert.equal(apply(dir, agentEv("agent.answered", { tip: MERGE })), 1);
+  assert.equal(apply(dir, agentEv("agent.answered", { tip: "" })), 1);
+  assert.equal(apply(dir, agentEv("agent.answered", { tip: "" })), 1, "no tip, no dedupe");
   assert.equal(cardOf(dir, "002").history.length, 0);
 });
 
@@ -151,6 +156,6 @@ test("workTick: a host that fails leaves the cursor and the cards; a store not m
   writeCursor(dir2, 5);
   const r = await workTick(dir2, async () => ({ events: [landedEv()], cursor: 6 }), () => NOW);
   assert.equal(r.changed, 0);
-  assert.equal(readCursor(dir2), 6);
+  assert.equal(readCursor(dir2), 5, "the cursor waits, the events are read again");
   assert.equal(cardOf(dir2).column, "doing");
 });
