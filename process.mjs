@@ -16,6 +16,7 @@ import {
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
+import { workTick } from "./work.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
@@ -562,6 +563,7 @@ function route(dirs) {
 
 const DISPATCH_EVERY_MS = 60 * 1000;
 const MERGE_EVERY_MS = 60 * 1000;
+const WORK_EVERY_MS = 10 * 1000;
 
 // Cards that entered ready go to the host once per card, marked by the
 // card's own history so a restart cannot double-dispatch. A card the owner
@@ -655,6 +657,19 @@ if (isMain || !process.argv[1]) {
   // Done when the merge lands (0.13.0): asked every minute.
   const mergeTimer = setInterval(() => { if (!storeError) mergeTick().catch(() => {}); }, MERGE_EVERY_MS);
   mergeTimer.unref();
+  // What the work door reports (apiVersion 28): a merge that landed, an
+  // agent that started or answered. A host without the door (older, or the
+  // permission off) makes the call fail and the minute's read carries on.
+  let lastWorkError = "";
+  const workTimer = setInterval(() => {
+    if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
+    workTick(dataDir, hostCall).then(() => { lastWorkError = ""; }, (e) => {
+      if (e.message === lastWorkError) return;
+      lastWorkError = e.message;
+      console.log(`board: work door: ${e.message}`);
+    });
+  }, WORK_EVERY_MS);
+  workTimer.unref();
 }
 
 export { COLUMNS };

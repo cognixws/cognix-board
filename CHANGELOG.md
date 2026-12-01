@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.17.0 (apiVersion 28)
+
+The Board follows the work by what COGNIX[WS] reports (the work door,
+`GET /api/ext/v1/work`, ADR-0230 amendment of 2026-12-01). Needs a
+COGNIX[WS] with apiVersion 28.
+
+- **Done when a merge lands, at once.** A card whose last branch link names
+  a branch that landed (a local merge, or a GitHub squash or rebase) moves to
+  Done with "merge <revision>", the commit the target took. The minute's
+  read stays for merges COGNIX[WS] did not see.
+- **Doing when the agent starts.** A Backlog or Ready card that links the
+  agent (or its branch) moves to Doing when the agent starts.
+- **A note when the agent answers.** A card that follows the agent gets one
+  note per agent and commit: "the agent answered on <branch> at <tip>".
+
 ## 0.16.0 (apiVersion 25, unchanged)
 
 The page, rebuilt on the UX study the owner accepted (D1–D10 of

@@ -318,15 +318,19 @@ function stepAt(card, step) {
 // the card names (a branch link, else a linked agent), never by its holder,
 // so a claim alone starts no watch.
 export const MERGE_WATCH = ["doing", "review", "blocked"];
-export function mergeQuestion(board, card) {
-  if (!MERGE_WATCH.includes(card.column)) return null;
-  // In Doing and Blocked a link stands for the work only when someone who
-  // controls the board put it there (or the person): on a board with
-  // controllers, any agent may link, so an outside agent's link must not
-  // close a card a controller would move.
+// The links that stand for the card's work: in Review every link does; in
+// Doing and Blocked only one a controller (or the person, or the Board)
+// put there, so an outside agent's link never closes a card a controller
+// would move.
+export function trustedLinks(board, card) {
   const controllers = boardSettings(board).controllers;
   const trusted = (l) => card.column === "review" || !controllers.length || controllers.includes(l.by) || l.by === "owner (page)" || l.by === "board";
-  const links = linksOf(card).filter(trusted);
+  return linksOf(card).filter(trusted);
+}
+
+export function mergeQuestion(board, card) {
+  if (!MERGE_WATCH.includes(card.column)) return null;
+  const links = trustedLinks(board, card);
   const branch = links.filter((l) => l.kind === "branch").at(-1)?.ref;
   const tip = card.mergeWatch?.tip || "";
   if (branch) return { workspace: board.workspace || board.id, branch, tip, key: "branch:" + branch };
@@ -360,16 +364,22 @@ export function applyMerge(card, q, answer, now) {
     card.mergeWatch = w;
     return JSON.stringify(w) === before ? "same" : "already";
   }
-  const revision = String(answer.revision || answer.tip);
+  landCard(card, answer.branch, String(answer.revision || answer.tip), now);
+  return "moved";
+}
+
+// The Board's own move to Done for a merge it observed: "merge <revision>",
+// the merge linked. Shared by the minute's read (applyMerge) and the work
+// door's merge.landed (work.mjs).
+export function landCard(card, branch, revision, now) {
   delete card.mergeWatch;
   card.column = "done";
   card.updatedAt = now;
-  card.history.push({ at: now, by: "board", kind: "moved", event: `moved to done: merge ${revision}`, to: "done", reason: `merge ${revision}`, observed: true, branch: answer.branch });
+  card.history.push({ at: now, by: "board", kind: "moved", event: `moved to done: merge ${revision}`, to: "done", reason: `merge ${revision}`, observed: true, branch });
   const links = linksOf(card);
   if (!links.some((l) => l.kind === "merge" && l.ref === revision.toLowerCase()) && links.length < LINKS_MAX) {
     card.links = [...links, { kind: "merge", ref: revision.toLowerCase(), title: revision.slice(0, 12), by: "board", at: now }];
   }
-  return "moved";
 }
 
 // A card that left the watched columns stops being watched.
