@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.18.1 (apiVersion 29)
+
+- **An outline icon that matches the app's.** The Board's icon is now a
+  plain kanban outline (three columns in a square, 2px stroke, round ends),
+  drawn on the same 24px grid as the app's own icons. It had a blue filled
+  glyph that clashed with the Inbox row. Core draws an extension's icon as
+  an image, so the stroke is a fixed mid grey that reads on both themes.
+
 ## 0.18.0 (apiVersion 29)
 
 The Board can sit under the Inbox (door S, ADR-0230 amendment of 2026-12-01).
