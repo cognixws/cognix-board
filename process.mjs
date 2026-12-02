@@ -17,6 +17,7 @@ import {
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
 import { workTick } from "./work.mjs";
+import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
@@ -670,6 +671,20 @@ if (isMain || !process.argv[1]) {
     });
   }, WORK_EVERY_MS);
   workTimer.unref();
+  // What waits for the person, on the sidebar shortcut and the Apps tile
+  // (apiVersion 29). Sent only when it changes; asked again every pass.
+  let lastBadgeError = "";
+  const badgePass = () => {
+    if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
+    badgeTick(dataDir, hostCall).then(() => { lastBadgeError = ""; }, (e) => {
+      if (e.message === lastBadgeError) return;
+      lastBadgeError = e.message;
+      console.log(`board: badge: ${e.message}`);
+    });
+  };
+  badgePass();
+  const badgeTimer = setInterval(badgePass, 10 * 1000);
+  badgeTimer.unref();
 }
 
 export { COLUMNS };

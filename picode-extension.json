@@ -14,8 +14,8 @@
     "merge:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.17.0",
-  "apiVersion": 28,
+  "version": "0.18.0",
+  "apiVersion": 29,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
   "settings": [
@@ -406,6 +406,9 @@
       "settings",
       "artifact"
     ],
-    "attach": true
+    "attach": true,
+    "shortcuts": [
+      { "id": "board", "label": "Board", "page": "board", "badge": "count" }
+    ]
   }
 }

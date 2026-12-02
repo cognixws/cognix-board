@@ -26,3 +26,14 @@ test("the work door needs apiVersion 28 and the two read permissions it serves",
   for (const p of ["merge:read", "agents:read"]) assert.ok(m.permissions.includes(p), p);
 });
 
+
+test("the shortcut (door S) needs apiVersion 29, one of its own pages and a count badge", () => {
+  assert.ok(m.apiVersion >= 29, "ui.shortcuts is door S");
+  const s = m.ui.shortcuts;
+  assert.ok(Array.isArray(s) && s.length >= 1 && s.length <= 3, "1–3 shortcuts");
+  for (const x of s) {
+    assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
+    assert.equal(x.badge, "count");
+  }
+  assert.equal(m.version, "0.18.0");
+});

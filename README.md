@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.16.0 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
+Version 0.18.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -22,6 +22,8 @@ Version 0.16.0 · `apiVersion` 25 · Apache-2.0 · no dependencies (Node.js
   checklist and activity.
 - **Drag a card** to move it, with Undo. A List view shows the same cards as
   lines grouped by stage.
+- **A shortcut under the Inbox**, if you add it, with the number of cards that
+  wait for you (Review, and blocked cards that ask for a decision).
 - **Drop a file** (screenshot, image, PDF, Markdown, CSV) on an open card: it
   becomes an artifact in the workspace and the card links it.
 - **Each board has its own settings** (the gear beside the title): the GitHub

@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.18.0 (apiVersion 29)
+
+The Board can sit under the Inbox (door S, ADR-0230 amendment of 2026-12-01).
+Needs a COGNIX[WS] with apiVersion 29 (0.9.116 or newer).
+
+- **A Board shortcut, with a count.** Add it from **Add shortcut** under the
+  Inbox, or from More on the phone. The count is what waits for you: cards in
+  Review plus blocked cards that ask for a decision, over every board. Doing
+  is work under way, so it is not counted; with nothing waiting the shortcut
+  shows no number.
+
 ## 0.17.0 (apiVersion 28)
 
 The Board follows the work by what COGNIX[WS] reports (the work door,
