@@ -6,8 +6,7 @@
   monospace font (`--pc-font-code`), panel/card surfaces (`--pc-panel`,
   `--pc-hover`, `--pc-border`), control surfaces (`--pc-elevated`, `--pc-bg`,
   `--pc-border-strong`), radii (`--pc-radius`, `--pc-radius-panel`), heading
-  scale (`16px` / `650` weight for page titles, `--pc-fs-title` / `650` for
-  section and lane heads, `--pc-fs-body` for card titles), and primary button
+  and text scale (`--pc-fs-title`, `--pc-fs-body`, `--pc-fs-label`), and primary button
   hover (`--pc-accent-fill` with `brightness(1.08)`). Custom `color-mix`
   greys and dark-glass surface overrides were removed; status ink tones fall
   back to the closest host tokens (`--pc-warn`, `--pc-danger`, `--pc-accent`)

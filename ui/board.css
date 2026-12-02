@@ -66,7 +66,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-field input::placeholder { color: var(--bd-muted); opacity: 1; }
 
 .bd-seg { display: inline-flex; height: var(--pc-ctl-h); border: 1px solid var(--pc-border); border-radius: var(--pc-radius); background: var(--pc-panel); padding: 2px; gap: 2px; }
-.bd-seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: 6px; color: var(--bd-muted); transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
+.bd-seg button { display: inline-flex; align-items: center; gap: 6px; padding: 0 12px; border-radius: var(--pc-radius); color: var(--bd-muted); transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
 .bd-seg button:hover { color: var(--pc-text); }
 .bd-seg button[aria-pressed="true"] { background: var(--pc-elevated); box-shadow: 0 0 0 1px var(--pc-border-strong); color: var(--pc-text); font-weight: 600; }
 
@@ -79,7 +79,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-top > .bd-headline { flex: 1 0 100%; contain: inline-size; }
 .bd-root.is-under .bd-top { box-shadow: 0 1px 0 var(--bd-line); }
 .bd-hero { min-width: 0; flex: 1 1 auto; }
-.bd-title { font-size: 16px; line-height: 22px; font-weight: 650; letter-spacing: 0; }
+.bd-title { font-size: var(--pc-fs-title); line-height: 22px; font-weight: 650; letter-spacing: 0; }
 /* Whose board this is, at the title's weight: "Board · PiCode", where the
    workspace is the picker itself (a native select dressed as the title), so
    the way to another board is always where the name is. */
@@ -125,7 +125,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-sync .bd-sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pc-warn); margin-left: 2px; }
 
 /* A tile holds an agent CLI's own mark, always at one size. */
-.bd-tile { width: 20px; height: 20px; border-radius: 6px; display: inline-grid; place-items: center; background: var(--bd-fill-3); flex: none; }
+.bd-tile { width: 20px; height: 20px; border-radius: var(--pc-radius); display: inline-grid; place-items: center; background: var(--bd-fill-3); flex: none; }
 .bd-tile img { width: 13px; height: 13px; display: block; }
 .bd-tile.is-text { font-size: 10px; font-weight: 600; letter-spacing: -0.02em; color: var(--pc-text); }
 
@@ -145,12 +145,11 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 
 /* One surface for lists of rows: Needs you and Done. */
 .bd-panel { background: var(--bd-card); border: 1px solid var(--bd-line); border-radius: var(--pc-radius-panel); overflow: hidden; }
-[data-theme="light"] .bd-panel, [data-theme="light"] .bd-card { box-shadow: 0 1px 2px rgb(22 24 29 / .06); }
 
 /* Needs you */
 .bd-needs { padding: 0 24px 16px; flex: none; }
 .bd-sechead-row { display: flex; align-items: center; gap: 8px; }
-.bd-sechead { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; font-size: var(--pc-fs-title); font-weight: 650; flex: 1; min-width: 0; text-align: left; }
+.bd-sechead { display: flex; align-items: center; gap: 8px; height: 34px; padding: 0 4px; font-family: var(--pc-font-code); font-size: var(--pc-fs-title); font-weight: 650; flex: 1; min-width: 0; text-align: left; }
 .bd-sechead-more { flex: none; font-size: var(--pc-fs-label); padding: 0 4px; height: 34px; }
 .bd-sechead span { color: var(--bd-muted); font-weight: 400; font-size: var(--pc-fs-label); }
 .bd-sechead .bd-i { margin-left: auto; color: var(--bd-muted); transition: transform var(--bd-fast) var(--bd-ease); }
@@ -160,7 +159,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-need:hover { background: var(--bd-card-hover); }
 .bd-need-why { display: flex; align-items: center; min-width: 0; white-space: nowrap; }
 .bd-need-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bd-need-who { font-size: 12px; color: var(--bd-muted); display: flex; align-items: center; gap: 8px; min-width: 0; }
+.bd-need-who { font-size: var(--pc-fs-label); color: var(--bd-muted); display: flex; align-items: center; gap: 8px; min-width: 0; }
 .bd-need-who span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-need .bd-btn { padding: 0 8px; }
 .bd-need-who.is-wide { grid-column: 3 / 5; }
@@ -197,7 +196,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-lane-sub { font-size: var(--pc-fs-label); color: var(--bd-muted); padding: 0 4px 6px; margin-top: -4px; }
 .bd-count { color: var(--bd-muted); font-weight: 400; font-size: var(--pc-fs-label); }
 .bd-lane-tail { margin-left: auto; display: inline-flex; align-items: center; gap: 6px; color: var(--bd-muted); font-size: var(--pc-fs-label); font-weight: 400; white-space: nowrap; }
-.bd-lane-add { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: 6px; color: var(--bd-muted); }
+.bd-lane-add { width: 24px; height: 24px; display: inline-grid; place-items: center; border-radius: var(--pc-radius); color: var(--bd-muted); }
 .bd-lane-add:hover { background: var(--bd-fill-2); color: var(--pc-text); }
 .bd-lane-body { display: flex; flex-direction: column; gap: 8px; min-height: 0; overflow-y: auto; padding: 2px; margin: 0 -2px; scrollbar-width: thin; }
 .bd-lane-body.is-scroll { mask-image: linear-gradient(to bottom, #000 calc(100% - 36px), transparent); }
@@ -217,17 +216,17 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-link:hover { text-decoration: underline; }
 
 /* The WIP limit in words (D2): agents holding cards against the limit. */
-.bd-wip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--bd-fill-2); color: var(--pc-text); font-size: 12px; }
+.bd-wip { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 8px; border-radius: 999px; background: var(--bd-fill-2); color: var(--pc-text); font-size: var(--pc-fs-label); }
 .bd-wip.is-over { background: var(--bd-warn-soft); color: var(--bd-warn-ink); font-weight: 600; }
 .bd-pips { display: inline-flex; gap: 3px; }
 .bd-pips i { width: 6px; height: 6px; border-radius: 50%; border: 1.5px solid currentColor; }
 .bd-pips i.is-on { background: currentColor; }
 
 /* A group in Doing (D5): its name and count on a rule across the lane. */
-.bd-glead { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 24px; margin-top: 4px; padding: 0 4px; font-size: 12px; color: var(--bd-muted); }
+.bd-glead { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; height: 24px; margin-top: 4px; padding: 0 4px; font-size: var(--pc-fs-label); color: var(--bd-muted); }
 .bd-glead:first-child { margin-top: 0; }
 .bd-glead::after { content: ""; order: 1; flex: 1; height: 1px; background: var(--bd-line); }
-.bd-glead .bd-link { order: 2; font-size: 12px; }
+.bd-glead .bd-link { order: 2; font-size: var(--pc-fs-label); }
 
 /* A card as one line: Backlog, and Doing cards no agent has. */
 .bd-crows.is-wide { grid-column: 1 / -1; }
@@ -245,7 +244,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-crows .bd-pri-slot:empty { width: 0; }
 .bd-lane.is-backlog .bd-crow .bd-pri-slot { order: -1; }
 .bd-lane.is-backlog .bd-crow .bd-pri-slot:empty { width: 14px; }
-.bd-foot-link { display: flex; align-items: center; justify-content: center; width: 100%; height: 34px; flex: none; border-top: 1px solid var(--bd-line); font-size: 12px; font-weight: 600; color: var(--pc-accent); }
+.bd-foot-link { display: flex; align-items: center; justify-content: center; width: 100%; height: 34px; flex: none; border-top: 1px solid var(--bd-line); font-size: var(--pc-fs-label); font-weight: 600; color: var(--pc-accent); }
 .bd-foot-link:hover { background: var(--bd-fill); text-decoration: underline; }
 
 .bd-lane.is-over { background: var(--bd-fill); box-shadow: 0 0 0 8px var(--bd-fill); }
@@ -257,14 +256,14 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-card.is-source { opacity: .32; }
 .bd-card.is-new { animation: bd-flash 1.2s var(--bd-ease); }
 @keyframes bd-flash { 0% { background: var(--pc-hover); } 100% { } }
-.bd-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; font-size: 12px; color: var(--bd-muted); }
+.bd-card-top { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 22px; font-size: var(--pc-fs-label); color: var(--bd-muted); }
 /* State (D3): shape, word, then colour. The Working spinner is the app
    sidebar's braille spinner in accent ink; a pill waits for the person. */
-.bd-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; color: var(--pc-text); font-size: 12px; }
+.bd-state { display: inline-flex; align-items: center; gap: 6px; min-width: 0; white-space: nowrap; color: var(--pc-text); font-size: var(--pc-fs-label); }
 .bd-state .bd-i { width: 14px; height: 14px; }
 .bd-state-w { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bd-state em { color: var(--bd-muted); flex: none; }
-.bd-state em.is-code { font-family: var(--pc-font-code); font-size: 11px; }
+.bd-state em.is-code { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); }
 .bd-state.is-run .bd-spin { color: var(--bd-accent-ink); }
 .bd-state.is-ask { height: 22px; padding: 0 8px 0 6px; border-radius: 999px; background: var(--bd-warn-soft); color: var(--bd-warn-ink); font-weight: 700; }
 .bd-state.is-ask em { color: inherit; font-weight: 500; }
@@ -280,14 +279,14 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 }
 @container bdcard (max-width: 236px) { .bd-card-top .bd-state em { display: none; } }
 .bd-card-meta { display: inline-flex; align-items: center; gap: 8px; flex: none; }
-.bd-id { font-family: var(--pc-font-code); font-size: 11px; color: var(--bd-muted); position: relative; top: 1.5px; }
+.bd-id { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); color: var(--bd-muted); position: relative; top: 1.5px; }
 /* Priority (D6): chevrons; High in text colour, Low muted, Medium none. */
 .bd-pri { display: inline-flex; color: var(--pc-text); }
 .bd-pri .bd-i { width: 14px; height: 14px; stroke-width: 2; }
 .bd-pri.is-low { color: var(--bd-muted); }
 .bd-card-title { font-size: var(--pc-fs-body); line-height: 1.45; font-weight: 600; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
-.bd-card-live { color: var(--bd-muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bd-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; min-height: 20px; font-size: 12px; color: var(--bd-muted); }
+.bd-card-live { color: var(--bd-muted); font-size: var(--pc-fs-label); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 2px; min-height: 20px; font-size: var(--pc-fs-label); color: var(--bd-muted); }
 .bd-who { display: flex; flex: 1 1 0; align-items: center; gap: 7px; min-width: 0; white-space: nowrap; overflow: hidden; color: var(--pc-text); }
 .bd-who-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 /* The CLI name takes what is left of the line. When it does not fit whole
@@ -301,7 +300,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-count .bd-i { width: 13px; height: 13px; }
 .bd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .bd-chips { display: inline-flex; gap: 4px; min-width: 0; overflow: hidden; }
-.bd-chip { height: 20px; line-height: 20px; padding: 0 8px; display: inline-block; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; background: var(--bd-fill-2); font-size: 11px; color: var(--pc-text); white-space: nowrap; }
+.bd-chip { height: 20px; line-height: 20px; padding: 0 8px; display: inline-block; flex: none; max-width: 100%; overflow: hidden; text-overflow: ellipsis; border-radius: 999px; background: var(--bd-fill-2); font-size: var(--pc-fs-label); color: var(--pc-text); white-space: nowrap; }
 
 /* Landing slot */
 .bd-slot { border-radius: var(--pc-radius-panel); border: 1.5px dashed var(--pc-border-strong); background: var(--bd-fill); }
@@ -315,8 +314,8 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-row .bd-glyph { color: var(--bd-muted); margin-top: 1px; }
 .bd-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bd-row-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bd-row-sub { display: flex; gap: 6px; min-width: 0; font-size: 11px; color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
-.bd-row-how { font-size: 11px; color: inherit; white-space: nowrap; flex: none; }
+.bd-row-sub { display: flex; gap: 6px; min-width: 0; font-size: var(--pc-fs-label); color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
+.bd-row-how { font-size: var(--pc-fs-label); color: inherit; white-space: nowrap; flex: none; }
 .bd-row-how.is-code { font-family: var(--pc-font-code); }
 .bd-row-when::before { content: "· "; }
 /* The Done track is narrow: the word stays (Merged, Decided), the commit
@@ -326,7 +325,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 
 /* Primary empty, no-results */
 .bd-empty { flex: 1; align-self: stretch; min-width: 320px; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; gap: 6px; padding: 32px; }
-.bd-empty h2 { font-size: 16px; font-weight: 650; }
+.bd-empty h2 { font-size: var(--pc-fs-title); font-weight: 650; }
 .bd-empty p { color: var(--bd-muted); max-width: 44ch; margin-bottom: 12px; }
 
 /* List view: the cards as lines grouped by stage. */
@@ -353,11 +352,11 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-line.is-alone .bd-line-title { grid-column: 3 / 5; }
 .bd-line.is-new { animation: bd-flash 1.2s var(--bd-ease); }
 .bd-line .bd-id { top: 0; }
-.bd-line-state { display: flex; min-width: 0; font-size: 12px; }
+.bd-line-state { display: flex; min-width: 0; font-size: var(--pc-fs-label); }
 .bd-line-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
 .bd-line-title > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-line-title .bd-pri-slot:empty { display: none; }
-.bd-line .bd-who { font-size: 12px; }
+.bd-line .bd-who { font-size: var(--pc-fs-label); }
 
 /* Drawer */
 .bd-scrim { position: absolute; inset: 0; z-index: 20; background: rgb(0 0 0 / .16); animation: bd-fade var(--bd-fast) var(--bd-ease); }
@@ -365,38 +364,38 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-drawer:focus { outline: none; }
 [data-theme="light"] .bd-drawer { box-shadow: -12px 0 32px rgb(22 24 29 / .12); }
 @keyframes bd-in { from { transform: translateX(32px); opacity: 0; } }
-.bd-d-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 0 20px; color: var(--bd-muted); font-size: 12px; flex: none; }
-.bd-d-src { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-family: var(--pc-font-code); font-size: 11px; color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
+.bd-d-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 12px 12px 0 20px; color: var(--bd-muted); font-size: var(--pc-fs-label); flex: none; }
+.bd-d-src { display: inline-flex; align-items: center; gap: 6px; min-width: 0; font-family: var(--pc-font-code); font-size: var(--pc-fs-label); color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
 a.bd-d-src { text-decoration: none; }
 a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 .bd-d-cli { color: var(--bd-muted); }
 .bd-d-src .bd-gh { width: 13px; height: 13px; fill: currentColor; flex: none; }
 .bd-d-src .bd-i { width: 12px; height: 12px; }
 .bd-d-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 8px 20px 16px; scrollbar-width: thin; }
-.bd-d-title { font-size: 16px; line-height: 22px; font-weight: 650; letter-spacing: 0; }
+.bd-d-title { font-size: var(--pc-fs-title); line-height: 22px; font-weight: 650; letter-spacing: 0; }
 .bd-d-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 10px; font-size: var(--pc-fs-label); color: var(--bd-muted); }
 .bd-d-facts .bd-pri { margin-right: -4px; }
 .bd-steps { display: grid; grid-template-columns: repeat(6, 1fr); gap: 2px; margin-top: 16px; padding: 3px; border-radius: var(--pc-radius); background: var(--pc-bg); border: 1px solid var(--pc-border); }
-.bd-step { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px 6px; border-radius: var(--pc-radius); color: var(--bd-muted); font-size: 11px; transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
+.bd-step { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 8px 2px 6px; border-radius: var(--pc-radius); color: var(--bd-muted); font-size: var(--pc-fs-label); transition: background var(--bd-fast) var(--bd-ease), color var(--bd-fast) var(--bd-ease); }
 .bd-step:hover { background: var(--bd-fill-2); color: var(--pc-text); }
 .bd-step[aria-current="step"] { background: var(--bd-fill-3); color: var(--pc-text); font-weight: 600; }
 .bd-d-sec { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--bd-line); }
-.bd-d-label { font-size: 12px; font-weight: 600; color: var(--bd-muted); margin-bottom: 8px; }
+.bd-d-label { font-size: var(--pc-fs-label); font-weight: 600; color: var(--bd-muted); margin-bottom: 8px; }
 .bd-d-agent { display: flex; align-items: center; gap: 10px; }
 .bd-d-agent-main { flex: 1; min-width: 0; }
-.bd-d-agent-main p { font-size: 12px; color: var(--bd-muted); display: flex; align-items: center; gap: 8px; margin-top: 2px; }
-.bd-d-none { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: 12px; color: var(--bd-muted); }
+.bd-d-agent-main p { font-size: var(--pc-fs-label); color: var(--bd-muted); display: flex; align-items: center; gap: 8px; margin-top: 2px; }
+.bd-d-none { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; font-size: var(--pc-fs-label); color: var(--bd-muted); }
 .bd-linkpick .bd-f { margin-top: 8px; }
 .bd-linkpick .bd-input { width: 100%; }
-.bd-lp-card { display: flex; gap: 6px; align-items: baseline; color: var(--pc-text) !important; font-size: 13px !important; margin: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.bd-lp-card { display: flex; gap: 6px; align-items: baseline; color: var(--pc-text) !important; font-size: var(--pc-fs-body) !important; margin: 0 !important; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-lp-card .bd-id { top: 0; }
 .bd-d-actions { display: flex; gap: 8px; margin-top: 10px; }
 .bd-d-body { white-space: pre-wrap; }
-.bd-d-trust { font-size: 12px; color: var(--bd-muted); margin-top: 8px; }
+.bd-d-trust { font-size: var(--pc-fs-label); color: var(--bd-muted); margin-top: 8px; }
 .bd-d-trust b { font-weight: 500; color: var(--pc-text); }
-.bd-log li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 6px 0; font-size: 12px; }
+.bd-log li { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 10px; padding: 6px 0; font-size: var(--pc-fs-label); }
 .bd-log time { color: var(--bd-muted); text-align: right; white-space: nowrap; }
-.bd-log .is-note { display: block; margin-top: 2px; font-size: 13px; }
+.bd-log .is-note { display: block; margin-top: 2px; font-size: var(--pc-fs-body); }
 .bd-log span.bd-who-log { color: var(--bd-muted); }
 .bd-log .bd-mirror { color: var(--bd-muted); display: inline-flex; align-items: center; gap: 4px; margin-left: 6px; white-space: nowrap; }
 .bd-mirror .bd-gh { width: 11px; height: 11px; fill: currentColor; flex: none; }
@@ -424,10 +423,10 @@ a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 .bd-lk-main .bd-i { width: 15px; height: 15px; flex: none; color: var(--bd-muted); }
 a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-decoration: underline; }
 .bd-lk-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.bd-lk-title.is-code { font-family: var(--pc-font-code); font-size: 12px; }
-.bd-lk-title .is-code, .bd-row-how .is-code { font-family: var(--pc-font-code); font-size: 12px; }
+.bd-lk-title.is-code { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); }
+.bd-lk-title .is-code, .bd-row-how .is-code { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); }
 /* Who and when give way before the title does. */
-.bd-lk-meta { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: 12px; color: var(--bd-muted); white-space: nowrap; }
+.bd-lk-meta { flex: 0 1 auto; min-width: 0; max-width: 40%; overflow: hidden; text-overflow: ellipsis; font-size: var(--pc-fs-label); color: var(--bd-muted); white-space: nowrap; }
 .bd-lk-x { flex: none; opacity: 0; }
 .bd-lk:hover .bd-lk-x, .bd-lk-x:focus-visible { opacity: 1; }
 @media (hover: none) { .bd-lk-x { opacity: 1; } }
@@ -439,7 +438,7 @@ a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-dec
    drop anywhere while a file is dragged over it. */
 .bd-attach { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-top: 6px; }
 .bd-attach .bd-btn { height: var(--pc-ctl-h); }
-.bd-attach-hint { font-size: 12px; color: var(--bd-muted); }
+.bd-attach-hint { font-size: var(--pc-fs-label); color: var(--bd-muted); }
 /* A touch screen has no file drag: the button alone says how. */
 @media (hover: none) { .bd-attach-hint { display: none; } }
 .bd-lk.is-adding .bd-lk-title { color: var(--bd-muted); }
@@ -452,7 +451,7 @@ a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-dec
 .bd-input { height: var(--pc-ctl-h); flex: 1; min-width: 0; padding: 0 10px; border-radius: var(--pc-radius); border: 1px solid var(--pc-border-strong); background: var(--pc-bg); outline-offset: 0; }
 .bd-input::placeholder { color: var(--bd-muted); opacity: 1; }
 textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: vertical; }
-.bd-err { color: var(--pc-text); font-size: 12px; min-height: 16px; }
+.bd-err { color: var(--pc-text); font-size: var(--pc-fs-label); min-height: 16px; }
 .bd-pop .bd-err:empty { display: none; }
 
 /* Popovers, dialog, toast */
@@ -471,7 +470,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 .bd-menu button:hover, .bd-menu button:focus-visible { background: var(--bd-fill-2); }
 .bd-menu button[aria-current="true"] { color: var(--bd-muted); }
 .bd-menu kbd { margin-left: auto; }
-.bd-root kbd { font-family: var(--pc-font-code); font-size: 11px; color: var(--bd-muted); border: 1px solid var(--pc-border-strong); border-radius: 5px; padding: 0 5px; }
+.bd-root kbd { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); color: var(--bd-muted); border: 1px solid var(--pc-border-strong); border-radius: 5px; padding: 0 5px; }
 .bd-keys { display: grid; grid-template-columns: auto auto; gap: 6px 18px; align-items: center; font-size: var(--pc-fs-label); }
 .bd-keys span { color: var(--bd-muted); }
 
@@ -479,7 +478,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 .bd-dialog[open] { animation: bd-fade var(--bd-fast) var(--bd-ease); }
 .bd-dialog::backdrop { background: rgb(0 0 0 / .5); }
 .bd-dialog form { display: flex; flex-direction: column; gap: 12px; margin: 0; }
-.bd-dialog h2 { font-size: 16px; font-weight: 650; margin: 0; }
+.bd-dialog h2 { font-size: var(--pc-fs-title); font-weight: 650; margin: 0; }
 .bd-dialog .bd-seg { align-self: flex-start; }
 .bd-f { display: flex; flex-direction: column; gap: 4px; }
 .bd-f > span { font-size: var(--pc-fs-label); color: var(--pc-text-muted); }
@@ -525,7 +524,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-top { flex-direction: column; align-items: stretch; gap: 10px; padding: 16px 16px 12px; min-height: 0; }
   /* The app's own bar already says Board on a narrow page: the word stays
      for a screen reader, and the workspace whose board it is stays in view. */
-  .bd-title { font-size: 16px; }
+  .bd-title { font-size: var(--pc-fs-title); }
   .bd-title-word, .bd-title-sep { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   .bd-pick-size { height: 44px; line-height: 42px; }
   .bd-head-tools .bd-sync { max-width: 120px; }
@@ -599,22 +598,22 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 .bd-s-form .bd-d-sec { display: flex; flex-direction: column; gap: 6px; }
 .bd-s-form .bd-d-label { margin: 0 0 2px; }
 .bd-s-form .bd-f + .bd-s-help { margin-top: -2px; }
-.bd-s-help { margin: 0 0 6px; font-size: 12px; line-height: 17px; color: var(--bd-muted); }
+.bd-s-help { margin: 0 0 6px; font-size: var(--pc-fs-label); line-height: 17px; color: var(--bd-muted); }
 .bd-s-num { width: 96px; }
 .bd-s-wide { width: 100%; }
-.bd-s-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; line-height: 17px; color: var(--bd-muted); }
+.bd-s-state { display: flex; align-items: center; gap: 8px; margin: 0; font-size: var(--pc-fs-label); line-height: 17px; color: var(--bd-muted); }
 .bd-s-state .bd-gh { width: 14px; height: 14px; fill: currentColor; flex: none; }
 .bd-s-state .bd-sync-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--pc-warn); flex: none; }
 .bd-s-state span { flex: 1; min-width: 0; }
-.bd-s-state .bd-link { flex: none; font-size: 12px; }
-.bd-s-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--bd-line); font-size: 12px; color: var(--bd-muted); }
-.bd-s-foot .bd-link { font-size: 12px; }
+.bd-s-state .bd-link { flex: none; font-size: var(--pc-fs-label); }
+.bd-s-foot { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; margin: 20px 0 0; padding-top: 16px; border-top: 1px solid var(--bd-line); font-size: var(--pc-fs-label); color: var(--bd-muted); }
+.bd-s-foot .bd-link { font-size: var(--pc-fs-label); }
 .bd-s-actions { align-items: center; justify-content: flex-end; }
 .bd-s-actions .bd-err { margin-right: auto; min-width: 0; }
 .bd-btn[aria-disabled="true"] { cursor: progress; }
 .bd-s-form .pc-select { background-color: var(--pc-bg); }
 .bd-s-form .bd-input[aria-invalid="true"] { border-color: var(--pc-danger); }
-.bd-s-fielderr { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: 12px; line-height: 17px; color: var(--pc-danger); }
+.bd-s-fielderr { display: flex; align-items: flex-start; gap: 6px; margin: 0; font-size: var(--pc-fs-label); line-height: 17px; color: var(--pc-danger); }
 .bd-s-fielderr .bd-i, .bd-s-err .bd-i { width: 14px; height: 14px; flex: none; margin-top: 1px; }
 .bd-s-err { display: inline-flex; align-items: flex-start; gap: 6px; color: var(--pc-danger); }
 .bd-inline-i { width: 13px; height: 13px; vertical-align: -2px; }
