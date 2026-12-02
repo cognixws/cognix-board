@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.18.1 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.18.2 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see

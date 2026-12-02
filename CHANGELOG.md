@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.18.2 (apiVersion 29)
+
+- **Native COGNIX[WS] styling.** The Board page now matches the app shell's
+  monospace font (`--pc-font-code`), panel/card surfaces (`--pc-panel`,
+  `--pc-hover`, `--pc-border`), control surfaces (`--pc-elevated`, `--pc-bg`,
+  `--pc-border-strong`), radii (`--pc-radius`, `--pc-radius-panel`), heading
+  and text scale (`--pc-fs-title`, `--pc-fs-body`, `--pc-fs-label`), and primary button
+  hover (`--pc-accent-fill` with `brightness(1.08)`). Custom `color-mix`
+  greys and dark-glass surface overrides were removed; status ink tones fall
+  back to the closest host tokens (`--pc-warn`, `--pc-danger`, `--pc-accent`)
+  until the page contract exposes dedicated ink/soft tokens.
+
 ## 0.18.1 (apiVersion 29)
 
 - **An outline icon that matches the app's.** The Board's icon is now a
