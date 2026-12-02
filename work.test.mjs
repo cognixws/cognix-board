@@ -53,9 +53,8 @@ const agentEv = (type, extra) => ({ type, agentId: "worker-1", workspaceId: WS, 
 
 test("merge.landed moves the card that follows the branch to Done with the merge", () => {
   const dir = seeded({ "001": {}, "002": { column: "review" }, "003": { column: "blocked" }, "004": { column: "ready" } });
-  assert.equal(apply(dir, landedEv()), 3);
-  assert.equal(cardOf(dir, "004").column, "ready");
-  for (const id of ["001", "002", "003"]) {
+  assert.equal(apply(dir, landedEv()), 4);
+  for (const id of ["001", "002", "003", "004"]) {
     const c = cardOf(dir, id);
     assert.equal(c.column, "done");
     const h = c.history.at(-1);
@@ -64,6 +63,12 @@ test("merge.landed moves the card that follows the branch to Done with the merge
   }
   // The same workspace name on another board is untouched.
   assert.equal(cardOf(dir, "001", "ws-other").column, "doing");
+});
+
+test("merge.landed leaves linked Backlog cards alone", () => {
+  const dir = seeded({ "001": { column: "backlog" } });
+  assert.equal(apply(dir, landedEv()), 0);
+  assert.equal(cardOf(dir, "001").column, "backlog");
 });
 
 test("merge.landed without a revision uses the tip; a revision that is no commit moves nothing", () => {

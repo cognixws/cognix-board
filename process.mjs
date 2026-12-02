@@ -16,6 +16,7 @@ import {
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
+import { applyLandedBranch, createStreamReader, intakeAction, mergeBranches, unlinkedWork } from "./intake.mjs";
 import { workTick } from "./work.mjs";
 import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
@@ -245,12 +246,36 @@ export async function mergeTick(dir = dataDir, read = hostMergeRead, now = () =>
     for (const [ck, card] of Object.entries(board.cards ?? {})) {
       if (dropMergeWatch(card, board)) dropped = true;
       const q = mergeQuestion(board, card);
-      if (q) asks.push({ key, ck, q });
+      if (q) {
+        const branches = mergeBranches(board, card);
+        asks.push({ key, ck, q, branches });
+      }
     }
   }
   if (dropped) save(dir, store);
   let moved = 0;
-  for (const { key, ck, q } of asks) {
+  for (const { key, ck, q, branches } of asks) {
+    if (branches.length > 1) {
+      const answers = await Promise.all(branches.map((branch) => read({ workspace: q.workspace, branch })));
+      const fresh = load(dir);
+      const board = fresh.boards[key], card = board?.cards?.[ck];
+      if (!card || !mergeQuestion(board, card) || JSON.stringify(mergeBranches(board, card)) !== JSON.stringify(branches)) continue;
+      const open = new Set(answers.filter((answer) => answer?.branch && !answer.merged).map((answer) => answer.branch));
+      const observed = card.observedOpenBranches || open.size > 0;
+      if (!observed && !card.landedBranches?.length) continue;
+      card.observedOpenBranches = observed;
+      if (open.size && card.landedBranches) {
+        card.landedBranches = card.landedBranches.filter((row) => !open.has(row.branch));
+      }
+      for (const answer of answers) {
+        if (answer?.merged && answer.branch && (answer.revision || answer.tip)) {
+          applyLandedBranch(board, card, { ...answer, revision: answer.revision || answer.tip }, [], now());
+        }
+      }
+      if (card.column === "done") moved++;
+      save(dir, fresh);
+      continue;
+    }
     const answer = await read(q);
     if (!answer) continue;
     const fresh = load(dir);
@@ -400,10 +425,13 @@ function readBody(req) {
   });
 }
 
+const streamReader = createStreamReader(hostCall);
+const hostStreams = (force) => process.env.PICODE_URL && process.env.PICODE_EXT_TOKEN ? streamReader.read(force) : [];
+
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, agentFind: deps.agentFind ?? hostAgentFind, token: deps.token ?? (() => hasToken) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, streams: deps.streams ?? hostStreams, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, agentFind: deps.agentFind ?? hostAgentFind, token: deps.token ?? (() => hasToken) };
   const handle = route(dirs);
   // The store throws when its database cannot be read (load never answers
   // an empty board for one it could not read): the caller gets the reason.
@@ -434,8 +462,9 @@ function route(dirs) {
         const wantAgent = agentToRead(call);
         const agent = wantAgent ? await dirs.agentFind(wantAgent).catch(() => ({ unknown: true })) : null;
         if (agent?.unknown) { json(res, 200, { content: [{ type: "text", text: `The Board could not check agent ${wantAgent} with COGNIX[WS] just now, so nothing was linked. Try again in a moment.` }], isError: true }); return; }
+        const streams = call.tool === "list" ? await dirs.streams() : [];
         const store = load(dirs.dataDir);
-        const { result, write } = runTool(store, call, undefined, found ?? agent);
+        const { result, write } = runTool(store, call, undefined, found ?? agent, streams ?? []);
         if (write) save(dirs.dataDir, store);
         json(res, 200, result);
       } catch (e) {
@@ -455,6 +484,7 @@ function route(dirs) {
     // it could not read the board, never an empty one.
     if (url.pathname !== "/sync" && dirs.storeError()) { json(res, 503, { error: dirs.storeError() }); return; }
     if (req.method === "GET" && url.pathname === "/board") {
+      const [workspaces, streams, agents] = await Promise.all([dirs.workspaces(), dirs.streams(), dirs.agents(load(dirs.dataDir))]);
       const store = load(dirs.dataDir);
       json(res, 200, {
         boards: store.boards ?? {},
@@ -462,14 +492,32 @@ function route(dirs) {
         settings: Object.fromEntries(Object.entries(store.boards ?? {}).map(([k, b]) => [k, boardSettings(b)])),
         github: Object.fromEntries(Object.entries(store.boards ?? {}).map(([k, b]) => [k, githubView(b, status, dirs.token())])),
         token: dirs.token(), settingsMoved: store.settingsMoved ?? null,
-        workspaces: await dirs.workspaces(), adopted: store.adopted ?? null,
+        workspaces, unlinkedWork: Object.fromEntries((workspaces ?? []).map((ws) => [ws.id, unlinkedWork(store, streams ?? streamReader.rows, ws.id)])),
+        adopted: store.adopted ?? null,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
-        agents: agentsOnCards(store, await dirs.agents(store)),
+        agents: agentsOnCards(store, agents),
       });
       return;
     }
     if (req.method === "GET" && url.pathname === "/templates") {
       json(res, 200, { templates: await dirs.templates() });
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/intake") {
+      if (dirs.secret && req.headers["x-picode-proxy-secret"] !== dirs.secret) {
+        json(res, 403, { error: "Writes go through PiCode's page relay." }); return;
+      }
+      try {
+        const args = JSON.parse(await readBody(req) || "{}");
+        if (!["track", "ignore"].includes(args.action)) throw new Error("Choose Track as card or Ignore branch.");
+        const [workspaces, streams] = await Promise.all([dirs.workspaces(), dirs.streams(true)]);
+        if (!streams) throw new Error("The Board could not check branches. Try again in a moment.");
+        const workspace = workspaces?.find((ws) => ws.id === args.board);
+        const store = load(dirs.dataDir);
+        const card = intakeAction(store, streams, workspace, args.branch, args.action, new Date().toISOString());
+        save(dirs.dataDir, store);
+        json(res, 200, { ok: true, card: card ? summary(card) : null });
+      } catch (e) { json(res, 400, { error: e.message }); }
       return;
     }
     const writes = { "/card": "create", "/move": "move", "/comment": "comment", "/release": "release", "/unlink": "link", "/link": "link", "/check": "check" };
@@ -665,7 +713,7 @@ if (isMain || !process.argv[1]) {
   let lastWorkError = "";
   const workTimer = setInterval(() => {
     if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
-    workTick(dataDir, hostCall).then(() => { lastWorkError = ""; }, (e) => {
+    workTick(dataDir, hostCall, undefined, streamReader.rows).then(() => { lastWorkError = ""; }, (e) => {
       if (e.message === lastWorkError) return;
       lastWorkError = e.message;
       console.log(`board: work door: ${e.message}`);
@@ -683,7 +731,11 @@ if (isMain || !process.argv[1]) {
       // Only the workspaces the Board is on in count; the host away keeps the last count.
       const on = await hostWorkspaces();
       if (!on) return;
-      await badgeTick(dataDir, hostCall, on.map((w) => w.id));
+      const streams = await hostStreams();
+      const fresh = streams ?? streamReader.rows;
+      const store = load(dataDir);
+      const unlinked = on.reduce((sum, ws) => sum + unlinkedWork(store, fresh, ws.id).length, 0);
+      await badgeTick(dataDir, hostCall, on.map((w) => w.id), Date.now(), unlinked);
       lastBadgeError = "";
     } catch (e) {
       if (e.message === lastBadgeError) return;

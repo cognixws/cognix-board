@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.19.0 (apiVersion 29)
+
+- Show live branches with no open card in **Unlinked work**. Track one as a
+  Doing card or ignore it on that workspace’s Board. The shortcut count and
+  controllers’ `board list` include unlinked branches.
+- Close linked Ready, Doing, Review and Blocked cards when their branches
+  land. Cards linked to several branches wait for the last merge.
+
 ## 0.18.2 (apiVersion 29)
 
 - **Native COGNIX[WS] styling.** The Board page now matches the app shell's

@@ -3,6 +3,7 @@
 // writer of the Board's database (ADR-0230 item 8). runTool takes the store
 // and the call the host wrote, and answers the picode-tools/1 result plus
 // whether the store changed.
+import { unlinkedWork } from "./intake.mjs";
 import { ops, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS, stepsOf } from "./rules.mjs";
 
 const fail = (text) => ({ content: [{ type: "text", text }], isError: true });
@@ -51,7 +52,7 @@ export const agentToRead = (req) => (req?.tool === "link" && req.arguments?.kind
 // `found` is that artifact as the process read it ({ title, archived }),
 // or that agent ({ id, name }, or { ambiguous: [names] }); null when the
 // Board cannot read it.
-export function runTool(store, req, now = new Date().toISOString(), found = null) {
+export function runTool(store, req, now = new Date().toISOString(), found = null, streams = []) {
   if (req?.protocol !== "picode-tools/1" || req.capability !== "board") return { result: fail("Unknown capability."), write: false };
   const args = req.arguments ?? {};
   // The board is the one of the workspace the call comes from, unless the
@@ -69,7 +70,11 @@ export function runTool(store, req, now = new Date().toISOString(), found = null
   const tools = {
     list() {
       const filtered = ops.list(store, args, who);
-      if (args.detail !== true) return ok((filtered.length ? filtered.map(cardText).join("\n") : "No cards.") + aside, { cards: filtered.map(summary), ...control });
+      const workspace = here?.workspace || (!args.board ? who.workspace : "");
+      const unlinked = !outside && workspace ? unlinkedWork(store, streams, workspace).map((row) => row.branch) : [];
+      const intake = unlinked.length ? "\nUnlinked work: " + unlinked.join(", ") : "";
+      const facts = unlinked.length ? { unlinkedBranches: unlinked } : {};
+      if (args.detail !== true) return ok((filtered.length ? filtered.map(cardText).join("\n") : "No cards.") + aside + intake, { cards: filtered.map(summary), ...control, ...facts });
       let room = DETAIL_BUDGET, left = 0;
       const cards = filtered.map((c) => {
         const d = detailOf(c, room);
@@ -84,7 +89,7 @@ export function runTool(store, req, now = new Date().toISOString(), found = null
         return [cardText(c), d.body ? `  body${frame}: ${d.body}${d.bodyCut ? " [cut]" : ""}` : "", d.note ? `  latest note (${d.note.by}): ${d.note.text}` : ""].filter(Boolean).join("\n");
       });
       const more = left ? `\n${left} ${left === 1 ? "card" : "cards"} without detail: the answer reached its size limit. Ask for one column at a time.` : "";
-      return ok((filtered.length ? lines.join("\n") : "No cards.") + more + aside, { cards, ...(left ? { detailOmitted: left } : {}), ...control });
+      return ok((filtered.length ? lines.join("\n") : "No cards.") + more + aside + intake, { cards, ...(left ? { detailOmitted: left } : {}), ...control, ...facts });
     },
     next() {
       const pick = ops.next(store, args, who);

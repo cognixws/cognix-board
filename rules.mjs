@@ -373,6 +373,8 @@ export function applyMerge(card, q, answer, now) {
 // door's merge.landed (work.mjs).
 export function landCard(card, branch, revision, now) {
   delete card.mergeWatch;
+  delete card.landedBranches;
+  delete card.observedOpenBranches;
   card.column = "done";
   card.updatedAt = now;
   card.history.push({ at: now, by: "board", kind: "moved", event: `moved to done: merge ${revision}`, to: "done", reason: `merge ${revision}`, observed: true, branch });
@@ -507,6 +509,10 @@ export const ops = {
         throw new Error(`Only the agent that added this link, ${named(controllers)} or the person can remove it.`);
       }
       const [gone] = links.splice(at, 1);
+      if (kind === "branch") {
+        if (card.landedBranches) card.landedBranches = card.landedBranches.filter((row) => row.branch !== ref);
+        delete card.observedOpenBranches;
+      }
       card.links = links;
       card.updatedAt = now;
       card.history.push({ at: now, by: agent, kind: "unlink", event: `unlinked ${kind}: ${gone.title || ref}`, link: kind, ref });

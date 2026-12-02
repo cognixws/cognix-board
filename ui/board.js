@@ -106,7 +106,8 @@ const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, ta
   setOpen: false, form: null, formErr: "", saving: false, templates: undefined,
   // 0.16.0: Needs you past its three rows, Done past its recent rows, and
   // the Link an agent popover (D5).
-  needsAll: false, doneAll: false, linkPick: null };
+  needsAll: false, doneAll: false, linkPick: null, intakePage: 0 };
+const pendingIntake = new Map();
 let D = null;            // the last good GET /board answer
 let failed = false;      // the last read failed
 let fails = 0;           // reads failed in a row
@@ -356,8 +357,8 @@ function boardHTML() {
   if (!cards().length) {
     // Board is on in no workspace and nothing is stored: there is no board to add a card to.
     if (!boardList().length && Array.isArray(D.workspaces)) return `<div class="bd-board is-msg"><div class="bd-empty"><h2>Board isn't on in a workspace yet</h2><p>Each workspace has its own board, so switch Board on for a workspace to start one.</p>${places ? `<button class="bd-btn is-primary" type="button" data-act="settings">Open settings</button>` : ""}</div></div>`;
-    const g = gh(), from = g.state !== "off" ? `Cards come from you, from your agents, or from the GitHub issues of ${esc(g.repo || "this board's repository")}.` : "Cards come from you or from your agents. Add the first one.";
-    return `<div class="bd-board is-msg"><div class="bd-empty"><h2>${boardList().length > 1 ? `Nothing on ${esc(boardName())}'s board yet` : "Nothing on this board yet"}</h2><p>${from}</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
+    const g = gh(), from = g.state !== "off" ? `Cards come from you, from your agents, or from the GitHub issues of ${esc(g.repo || "this board's repository")}.` : "Cards appear here when you track work.";
+    return `<div class="bd-board is-msg"><div class="bd-empty"><h2>${boardList().length > 1 ? `No cards on ${esc(boardName())}'s board yet` : "No cards yet"}</h2><p>${from}</p>${failed ? "" : `<button class="bd-btn is-primary" type="button" data-act="new">${icon("plus")}New card</button>`}</div></div>`;
   }
   if (!cards().filter(matches).length) {
     return `<div class="bd-board is-msg"><div class="bd-empty"><h2>No cards match "${esc(S.q)}"</h2><p>Check the spelling, or clear the filter to see all ${cards().length} cards.</p><button class="bd-btn" type="button" data-act="clearq">Clear filter</button></div></div>`;
@@ -454,6 +455,54 @@ function bannerHTML() {
   if (g.state === "stopped") return `<div class="bd-banner" role="status">${icon("alert")}<div class="bd-banner-text"><b>${g.why === "settings" ? "Board can't read its settings" : g.why === "notoken" ? "GitHub sync needs a token" : g.why === "token" ? "GitHub sync stopped" : "GitHub didn't answer"}</b><span>${syncWhy(g)}</span></div>${g.why === "github" ? `<button class="bd-btn" type="button" data-act="syncnow">Sync now</button>` : places ? `<button class="bd-btn" type="button" data-act="settings">${g.why === "token" ? "Reconnect GitHub" : g.why === "notoken" ? "Add token" : "Open settings"}</button>` : ""}</div>`;
   return "";
 }
+const INTAKE_PAGE_SIZE = 3;
+function intakeHTML() {
+  const pending = pendingIntake.get(S.boardId);
+  const rows = (D?.unlinkedWork?.[S.boardId] ?? []).filter((row) => !pending?.has(row.branch));
+  if (!rows.length || failed) return "";
+  S.intakePage = Math.min(S.intakePage, Math.ceil(rows.length / INTAKE_PAGE_SIZE) - 1);
+  const start = S.intakePage * INTAKE_PAGE_SIZE;
+  const more = start + INTAKE_PAGE_SIZE < rows.length;
+  return `<section class="bd-intake" aria-labelledby="bd-intake-title">
+    <div class="bd-intake-head"><h2 id="bd-intake-title">Unlinked work</h2>
+      <div class="bd-intake-actions">${S.intakePage ? '<button class="bd-btn is-quiet" type="button" id="bd-intake-prev" data-act="intake-prev">Previous branches</button>' : ""}
+        ${more ? '<button class="bd-btn is-quiet" type="button" id="bd-intake-next" data-act="intake-next">More branches</button>' : ""}</div>
+    </div>
+    <ul class="bd-panel bd-intake-list">${rows.slice(start, start + INTAKE_PAGE_SIZE).map(({ branch, agents }) => `<li class="bd-intake-row">
+      <div class="bd-intake-name"><strong>${esc(branch)}</strong>${agents.length ? `<span>${esc(agents.map((agent) => agent.name || agent.id).join(", "))}</span>` : ""}</div>
+      <div class="bd-intake-actions" data-align-row>
+        <button class="bd-btn" type="button" id="bd-track-${esc(branch)}" aria-label="Track as card: ${esc(branch)}" data-act="intake-track" data-branch="${esc(branch)}">Track as card</button>
+        <button class="bd-btn is-quiet" type="button" id="bd-ignore-${esc(branch)}" aria-label="Ignore branch: ${esc(branch)}" data-act="intake-ignore" data-branch="${esc(branch)}">Ignore branch</button>
+      </div>
+    </li>`).join("")}</ul>
+  </section>`;
+}
+
+async function changeIntake(branch, action) {
+  const board = S.boardId;
+  const pending = pendingIntake.get(board) ?? new Set();
+  pendingIntake.set(board, pending);
+  pending.add(branch);
+  render();
+  (root.querySelector(".bd-intake button") || root.querySelector("#bd-board-pick"))?.focus();
+  try {
+    const result = await call("/intake", { board, branch, action });
+    if (D?.unlinkedWork?.[board]) {
+      D.unlinkedWork[board] = D.unlinkedWork[board].filter((row) => row.branch !== branch);
+    }
+    if (result.card && S.boardId === board) flash(result.card.id);
+    toast(action === "track" ? "Card added to Doing." : "Branch ignored.");
+    await refresh(true);
+  } catch (error) {
+    toast(error.message);
+    await refresh(true);
+  } finally {
+    pending.delete(branch);
+    if (!pending.size) pendingIntake.delete(board);
+    render();
+  }
+}
+
 function needsHTML() {
   if (!D) return "";
   const list = needs().filter((n) => matches(byId(n.id)));
@@ -757,7 +806,7 @@ function render() {
   const hasCards = !D ? proc && fails < 2 : cards().length > 0;
   const tools = hasCards ? `<div class="bd-toolrow"><label class="bd-field">${icon("search")}<input id="bd-q" value="${esc(S.q)}" placeholder="Filter cards" aria-label="Filter cards"></label>${!narrow && D && activeCount() > 0 ? `<div class="bd-seg is-view" role="group" aria-label="View"><button type="button" data-act="view" data-view="board" title="Board" aria-pressed="${S.view !== "list"}">${icon("columns")}<span>Board</span></button><button type="button" data-act="view" data-view="list" title="List" aria-pressed="${S.view === "list"}">${icon("list")}<span>List</span></button></div>` : ""}<button class="bd-btn is-icon is-quiet bd-keysbtn" type="button" data-act="keys" aria-label="Keyboard shortcuts" aria-expanded="${S.keysOpen}">${icon("help")}</button>${failed || !D ? "" : `<button class="bd-btn is-primary ${narrow ? "is-icon" : ""}" type="button" data-act="new" ${narrow ? 'aria-label="New card"' : ""}>${icon("plus")}${narrow ? "" : "New card"}</button>`}</div>` : "";
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""} ${(S.open && byId(S.open)) || S.setOpen ? "is-over-panel" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
-  root.innerHTML = `<header class="bd-top"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><div class="bd-hero"><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
+  root.innerHTML = `<header class="bd-top"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><div class="bd-hero"><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${intakeHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, link: !!S.linkPick, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
@@ -951,6 +1000,14 @@ function act(name, el) {
     case "close": S.focusCard = S.open; S.open = null; S.note = ""; S.stepText = ""; render(); break;
     case "clearq": S.q = ""; render(); break;
     case "tab": S.tab = el.dataset.stage; render(); break;
+    case "intake-prev":
+    case "intake-next":
+      S.intakePage += (el.id === "bd-intake-next" ? 1 : -1);
+      render();
+      (root.querySelector("#" + el.id) || root.querySelector(".bd-intake button"))?.focus();
+      break;
+    case "intake-track": changeIntake(el.dataset.branch, "track"); break;
+    case "intake-ignore": changeIntake(el.dataset.branch, "ignore"); break;
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
     case "view": S.view = el.dataset.view === "list" ? "list" : "board"; S.move = null; if (pageState) pageState.set("view", S.view).catch(() => {}); render(); break;
     case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); render(); break;
@@ -1085,7 +1142,7 @@ root.addEventListener("input", (e) => {
   else if (S.form && e.target.dataset.set) S.form[e.target.dataset.set] = e.target.value;
 });
 function openBoard(id) {
-  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.needsAll = false; S.doneAll = false; S.linkPick = null;
+  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.needsAll = false; S.doneAll = false; S.linkPick = null; S.intakePage = 0;
   S.setOpen = false; S.form = null;
   if (pageState) pageState.set("board", id).catch(() => {});
 }

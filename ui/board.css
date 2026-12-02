@@ -628,3 +628,18 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-lk.is-adding .bd-dot, .bd-sk { animation: none; }
   .bd-spin::before { content: "\2839"; animation: none; }
 }
+
+.bd-intake { padding: 0 24px 12px; flex: none; }
+.bd-intake-head { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0 8px; margin-bottom: 8px; }
+.bd-intake h2 { margin: 0; font-family: var(--pc-font-code); font-size: var(--pc-fs-title); font-weight: 650; }
+.bd-intake-list { list-style: none; margin: 0; padding: 0; }
+.bd-intake-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; padding: 8px 12px; }
+.bd-intake-row + .bd-intake-row { border-top: 1px solid var(--bd-line); }
+.bd-intake-name { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
+.bd-intake-name strong { font-weight: 600; }
+.bd-intake-name span { display: block; color: var(--bd-muted); font-size: var(--pc-fs-label); }
+.bd-intake-actions { display: flex; gap: 4px; }
+
+@media (max-width: 560px) {
+  .bd-intake { padding-inline: 16px; }
+}

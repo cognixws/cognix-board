@@ -12,8 +12,8 @@
 // id) or that agent's branch (rules.mjs trustedLinks).
 //
 //   event            card follows       column            outcome
-//   merge.landed     the branch         Doing, Review, Blocked  Done, "merge <revision>", by Board, the merge linked
-//   merge.landed     the branch         other columns     nothing (the minute's read watches the same three)
+//   merge.landed     all linked branches  Ready, Doing, Review, Blocked  Done, "merge <revision>", by Board, the merge linked
+//   merge.landed     the branch         other columns     nothing
 //   agent.started    the agent/branch   Backlog, Ready (not a decision card)  Doing (observed; the Doing limit is for claims, not for work that began)
 //   agent.started    the agent/branch   other             nothing (a card in Review or Blocked is the person's to move)
 //   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip (an agent with no tip: once, ever)
@@ -25,7 +25,8 @@
 // missed in between is found by the minute's read (mergeTick), which stays.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { load, save, trustedLinks, landCard, MERGE_WATCH, isDecision } from "./rules.mjs";
+import { load, save, trustedLinks, isDecision } from "./rules.mjs";
+import { applyLandedBranch } from "./intake.mjs";
 
 const NOTE_MAX = 300;
 const cursorFile = (dir) => join(dir, "work-cursor.json");
@@ -39,7 +40,7 @@ export function writeCursor(dir, cursor) {
 }
 
 // The cards, with their board, that follow this branch or agent.
-function followers(store, ev, byBranchOnly) {
+function followers(store, ev) {
   const out = [];
   for (const board of Object.values(store.boards ?? {})) {
     const ws = ev.workspaceIds ?? (ev.workspaceId ? [ev.workspaceId] : []);
@@ -48,7 +49,7 @@ function followers(store, ev, byBranchOnly) {
       const links = trustedLinks(board, card);
       const lastBranch = links.filter((l) => l.kind === "branch").at(-1)?.ref;
       const byBranch = !!ev.branch && lastBranch === ev.branch;
-      const byAgent = !byBranchOnly && !!ev.agentId && links.some((l) => l.kind === "agent" && l.ref === ev.agentId);
+      const byAgent = !!ev.agentId && links.some((l) => l.kind === "agent" && l.ref === ev.agentId);
       if (byBranch || byAgent) out.push({ board, card });
     }
   }
@@ -56,18 +57,19 @@ function followers(store, ev, byBranchOnly) {
 }
 
 // Applies one event to the store; returns how many cards changed.
-export function applyWork(store, ev, now) {
+export function applyWork(store, ev, now, streams = []) {
   let changed = 0;
   if (ev.type === "merge.landed") {
     const revision = String(ev.revision || ev.tip || "");
     if (!/^[0-9a-f]{7,64}$/i.test(revision)) return 0;
-    for (const { card } of followers(store, ev, true)) {
-      if (!MERGE_WATCH.includes(card.column)) continue;
-      landCard(card, ev.branch, revision, now);
-      changed++;
+    for (const board of Object.values(store.boards ?? {})) {
+      if (!ev.workspaceIds?.includes(board.workspace)) continue;
+      for (const card of Object.values(board.cards ?? {})) {
+        if (applyLandedBranch(board, card, { ...ev, revision }, streams, now)) changed++;
+      }
     }
   } else if (ev.type === "agent.started") {
-    for (const { card } of followers(store, ev, false)) {
+    for (const { card } of followers(store, ev)) {
       if ((card.column !== "backlog" && card.column !== "ready") || isDecision(card)) continue;
       card.column = "doing";
       card.updatedAt = now;
@@ -75,7 +77,7 @@ export function applyWork(store, ev, now) {
       changed++;
     }
   } else if (ev.type === "agent.answered") {
-    for (const { card } of followers(store, ev, false)) {
+    for (const { card } of followers(store, ev)) {
       if (card.column === "done") continue;
       const tip = String(ev.tip || "").slice(0, 12);
       const key = `${ev.agentId}@${tip}`;
@@ -93,15 +95,15 @@ export function applyWork(store, ev, now) {
 // Host API call (path) -> body; it throws when the host cannot answer, and
 // then the cursor stays where it was.
 let running = false;
-export async function workTick(dir, call, now = () => new Date().toISOString()) {
+export async function workTick(dir, call, now = () => new Date().toISOString(), streams = []) {
   // One pass at a time: a slow read must not overlap the next tick and apply
   // the same events twice.
   if (running) return { events: 0, changed: 0 };
   running = true;
-  try { return await pass(dir, call, now); } finally { running = false; }
+  try { return await pass(dir, call, now, streams); } finally { running = false; }
 }
 
-async function pass(dir, call, now) {
+async function pass(dir, call, now, streams) {
   const cursor = readCursor(dir);
   // Settings not moved yet (mergeTick's rule): nothing is applied, so nothing
   // is read; the cursor stays and the events wait.
@@ -117,7 +119,7 @@ async function pass(dir, call, now) {
   let changed = 0;
   if (events.length) {
     const store = load(dir);
-    for (const ev of events) changed += applyWork(store, ev, now());
+    for (const ev of events) changed += applyWork(store, ev, now(), streams);
     if (changed) save(dir, store);
   }
   if (out.cursor !== cursor) writeCursor(dir, out.cursor);
