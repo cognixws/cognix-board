@@ -104,7 +104,7 @@ function hostTLSOptions() {
   return { rejectUnauthorized: false };
 }
 
-function hostCall(path, { method = "GET", body } = {}) {
+export function hostCall(path, { method = "GET", body } = {}) {
   const base = process.env.PICODE_URL;
   const token = process.env.PICODE_EXT_TOKEN;
   if (!base || !token) return Promise.resolve({ values: {}, secrets: {} });
@@ -128,6 +128,7 @@ function hostCall(path, { method = "GET", body } = {}) {
           reject(new Error(`${method} ${path} answered ${res.statusCode}: ${data.slice(0, 200)}`));
           return;
         }
+        if (!data.trim()) { resolve({}); return; } // 204: the badge answers with no body
         try { resolve(JSON.parse(data)); }
         catch (e) { reject(new Error(`bad JSON from ${path}: ${e.message}`)); }
       });
@@ -674,13 +675,21 @@ if (isMain || !process.argv[1]) {
   // What waits for the person, on the sidebar shortcut and the Apps tile
   // (apiVersion 29). Sent only when it changes; asked again every pass.
   let lastBadgeError = "";
-  const badgePass = () => {
-    if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
-    badgeTick(dataDir, hostCall).then(() => { lastBadgeError = ""; }, (e) => {
+  let badgeRunning = false;
+  const badgePass = async () => {
+    if (badgeRunning || storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
+    badgeRunning = true;
+    try {
+      // Only the workspaces the Board is on in count; the host away keeps the last count.
+      const on = await hostWorkspaces();
+      if (!on) return;
+      await badgeTick(dataDir, hostCall, on.map((w) => w.id));
+      lastBadgeError = "";
+    } catch (e) {
       if (e.message === lastBadgeError) return;
       lastBadgeError = e.message;
       console.log(`board: badge: ${e.message}`);
-    });
+    } finally { badgeRunning = false; }
   };
   badgePass();
   const badgeTimer = setInterval(badgePass, 10 * 1000);

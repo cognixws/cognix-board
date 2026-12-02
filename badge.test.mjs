@@ -15,6 +15,28 @@ test("the count is Review plus decision cards in Blocked, over every board", () 
   } };
   assert.equal(waitingCount(store), 3);
   assert.equal(waitingCount({ boards: {} }), 0);
+  assert.equal(waitingCount(store, ["w2"]), 1, "a workspace the Board is off in does not count");
+  assert.equal(waitingCount(store, []), 0);
+});
+
+test("a 204 answer (no body) is a success, so the count is sent once", async () => {
+  const { createServer } = await import("node:http");
+  let puts = 0;
+  const srv = createServer((req, res) => { puts++; res.statusCode = 204; res.end(); });
+  await new Promise((r) => srv.listen(0, "127.0.0.1", r));
+  const dir = mkdtempSync(join(tmpdir(), "board-badge-"));
+  const env = { u: process.env.PICODE_URL, t: process.env.PICODE_EXT_TOKEN };
+  process.env.PICODE_URL = "http://127.0.0.1:" + srv.address().port; process.env.PICODE_EXT_TOKEN = "t";
+  try {
+    const { hostCall } = await import("./process.mjs");
+    resetBadge();
+    await badgeTick(dir, hostCall);
+    await badgeTick(dir, hostCall);
+    assert.equal(puts, 1, "the second pass finds nothing changed");
+  } finally {
+    srv.close(); rmSync(dir, { recursive: true, force: true });
+    for (const [k, v] of [["PICODE_URL", env.u], ["PICODE_EXT_TOKEN", env.t]]) { if (v === undefined) delete process.env[k]; else process.env[k] = v; }
+  }
 });
 
 test("the count is sent when it changes, not on every pass", async () => {
