@@ -20,3 +20,20 @@ test("the manifest stays inside the daemon's limits", () => {
     for (const t of c.tools) assert.ok(t.description?.trim() && t.description.length <= 1000, `${c.id}.${t.id}: description ${t.description?.length} > 1000`);
   }
 });
+
+test("the work door needs apiVersion 28 and the two read permissions it serves", () => {
+  assert.ok(m.apiVersion >= 28, "work.mjs reads GET /api/ext/v1/work (door R)");
+  for (const p of ["merge:read", "agents:read"]) assert.ok(m.permissions.includes(p), p);
+});
+
+
+test("the shortcut (door S) needs apiVersion 29, one of its own pages and a count badge", () => {
+  assert.ok(m.apiVersion >= 29, "ui.shortcuts is door S");
+  const s = m.ui.shortcuts;
+  assert.ok(Array.isArray(s) && s.length >= 1 && s.length <= 3, "1–3 shortcuts");
+  for (const x of s) {
+    assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
+    assert.equal(x.badge, "count");
+  }
+  assert.equal(m.version, "0.18.0");
+});

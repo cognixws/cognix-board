@@ -1,5 +1,33 @@
 # Changelog
 
+## 0.18.0 (apiVersion 29)
+
+The Board can sit under the Inbox (door S, ADR-0230 amendment of 2026-12-01).
+Needs a COGNIX[WS] with apiVersion 29 (0.9.116 or newer).
+
+- **A Board shortcut, with a count.** Add it from **Add shortcut** under the
+  Inbox, or from More on the phone. The count is what waits for you: cards in
+  Review plus blocked cards that ask for a decision, over every board. Doing
+  is work under way, so it is not counted; with nothing waiting the shortcut
+  shows no number.
+
+## 0.17.0 (apiVersion 28)
+
+The Board follows the work by what COGNIX[WS] reports (the work door,
+`GET /api/ext/v1/work`, ADR-0230 amendment of 2026-12-01). Needs a
+COGNIX[WS] with apiVersion 28.
+
+- **Done when a merge lands, at once.** A card whose last branch link names
+  a branch that landed (a local merge, or a GitHub squash or rebase) moves to
+  Done with "merge <revision>", the commit the target took. Merges
+  COGNIX[WS] did not see as an event (by hand, `make land`, GitHub's merge
+  queue) are found by the minute's read, which sees them only when git can
+  tell the branch is in the target (not a squash or rebase).
+- **Doing when the agent starts.** A Backlog or Ready card that links the
+  agent (or its branch) moves to Doing when the agent starts.
+- **A note when the agent answers.** A card that follows the agent gets one
+  note per agent and commit: "the agent answered on <branch> at <tip>".
+
 ## 0.16.0 (apiVersion 25, unchanged)
 
 The page, rebuilt on the UX study the owner accepted (D1–D10 of

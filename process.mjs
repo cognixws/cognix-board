@@ -16,6 +16,8 @@ import {
 } from "./github.mjs";
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
+import { workTick } from "./work.mjs";
+import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
 const dataDir = process.env.PICODE_EXT_DATA ?? new URL("../.data", import.meta.url).pathname;
@@ -102,7 +104,7 @@ function hostTLSOptions() {
   return { rejectUnauthorized: false };
 }
 
-function hostCall(path, { method = "GET", body } = {}) {
+export function hostCall(path, { method = "GET", body } = {}) {
   const base = process.env.PICODE_URL;
   const token = process.env.PICODE_EXT_TOKEN;
   if (!base || !token) return Promise.resolve({ values: {}, secrets: {} });
@@ -126,6 +128,7 @@ function hostCall(path, { method = "GET", body } = {}) {
           reject(new Error(`${method} ${path} answered ${res.statusCode}: ${data.slice(0, 200)}`));
           return;
         }
+        if (!data.trim()) { resolve({}); return; } // 204: the badge answers with no body
         try { resolve(JSON.parse(data)); }
         catch (e) { reject(new Error(`bad JSON from ${path}: ${e.message}`)); }
       });
@@ -562,6 +565,7 @@ function route(dirs) {
 
 const DISPATCH_EVERY_MS = 60 * 1000;
 const MERGE_EVERY_MS = 60 * 1000;
+const WORK_EVERY_MS = 10 * 1000;
 
 // Cards that entered ready go to the host once per card, marked by the
 // card's own history so a restart cannot double-dispatch. A card the owner
@@ -655,6 +659,41 @@ if (isMain || !process.argv[1]) {
   // Done when the merge lands (0.13.0): asked every minute.
   const mergeTimer = setInterval(() => { if (!storeError) mergeTick().catch(() => {}); }, MERGE_EVERY_MS);
   mergeTimer.unref();
+  // What the work door reports (apiVersion 28): a merge that landed, an
+  // agent that started or answered. A host without the door (older, or the
+  // permission off) makes the call fail and the minute's read carries on.
+  let lastWorkError = "";
+  const workTimer = setInterval(() => {
+    if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
+    workTick(dataDir, hostCall).then(() => { lastWorkError = ""; }, (e) => {
+      if (e.message === lastWorkError) return;
+      lastWorkError = e.message;
+      console.log(`board: work door: ${e.message}`);
+    });
+  }, WORK_EVERY_MS);
+  workTimer.unref();
+  // What waits for the person, on the sidebar shortcut and the Apps tile
+  // (apiVersion 29). Sent only when it changes; asked again every pass.
+  let lastBadgeError = "";
+  let badgeRunning = false;
+  const badgePass = async () => {
+    if (badgeRunning || storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
+    badgeRunning = true;
+    try {
+      // Only the workspaces the Board is on in count; the host away keeps the last count.
+      const on = await hostWorkspaces();
+      if (!on) return;
+      await badgeTick(dataDir, hostCall, on.map((w) => w.id));
+      lastBadgeError = "";
+    } catch (e) {
+      if (e.message === lastBadgeError) return;
+      lastBadgeError = e.message;
+      console.log(`board: badge: ${e.message}`);
+    } finally { badgeRunning = false; }
+  };
+  badgePass();
+  const badgeTimer = setInterval(badgePass, 10 * 1000);
+  badgeTimer.unref();
 }
 
 export { COLUMNS };
