@@ -24,8 +24,8 @@ let last = null, lastAt = 0;
 // Sends the count when it changed, or every few minutes (the host may have
 // cleared it when the extension was turned off and on). A refusal throws and
 // the next pass asks again.
-export async function badgeTick(dir, call, onIds = null, now = Date.now()) {
-  const n = Math.min(9999, waitingCount(load(dir), onIds));
+export async function badgeTick(dir, call, onIds = null, now = Date.now(), unlinked = 0) {
+  const n = Math.min(9999, waitingCount(load(dir), onIds) + unlinked);
   if (n === last && now - lastAt < RESEND_MS) return n;
   await call("/api/ext/v1/badge", { method: "PUT", body: { count: n } });
   last = n; lastAt = now;

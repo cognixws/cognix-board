@@ -58,3 +58,15 @@ test("the count is sent when it changes, not on every pass", async () => {
     assert.equal(sent.length, 2, "after a refusal the next pass sends again");
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("unlinked branches add to the badge and clearing them updates it", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "board-badge-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  resetBadge();
+  const sent = [];
+  const call = async (_path, { body }) => { sent.push(body.count); };
+  await badgeTick(dir, call, [], Date.now(), 2);
+  await badgeTick(dir, call, [], Date.now(), 2);
+  await badgeTick(dir, call, [], Date.now(), 0);
+  assert.deepEqual(sent, [2, 0]);
+});

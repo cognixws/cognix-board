@@ -5,6 +5,6 @@
   "description": "Board extension for COGNIX[WS]; no dependencies, Node.js 22.13 or newer.",
   "engines": { "node": ">=22.13" },
   "scripts": {
-    "test": "node --test --disable-warning=ExperimentalWarning store.test.mjs rules.test.mjs github.test.mjs links.test.mjs checklist.test.mjs merge.test.mjs follow.test.mjs work.test.mjs edit.test.mjs view.test.mjs manifest.test.mjs badge.test.mjs"
+    "test": "node --test --disable-warning=ExperimentalWarning store.test.mjs rules.test.mjs github.test.mjs links.test.mjs checklist.test.mjs merge.test.mjs follow.test.mjs work.test.mjs edit.test.mjs view.test.mjs manifest.test.mjs badge.test.mjs intake.test.mjs"
   }
 }

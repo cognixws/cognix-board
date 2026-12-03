@@ -14,7 +14,7 @@
     "merge:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.18.2",
+  "version": "0.19.0",
   "apiVersion": 29,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
@@ -58,7 +58,7 @@
         "tools": [
           {
             "id": "list",
-            "description": "List cards of a board, optionally filtered by column. Each board has its own settings: on one that names its controllers, the answer says who they are. With detail: true each card also carries its body and latest note, cut to a bounded size; an imported card's text comes marked untrusted.",
+            "description": "List cards of a board, optionally filtered by column. Each board has its own settings: on one that names its controllers, the answer says who they are and tells them about unlinked live branches on hosts that report them. With detail: true each card also carries its body and latest note, cut to a bounded size; an imported card's text comes marked untrusted.",
             "inputSchema": {
               "type": "object",
               "properties": {

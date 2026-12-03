@@ -53,9 +53,8 @@ const agentEv = (type, extra) => ({ type, agentId: "worker-1", workspaceId: WS, 
 
 test("merge.landed moves the card that follows the branch to Done with the merge", () => {
   const dir = seeded({ "001": {}, "002": { column: "review" }, "003": { column: "blocked" }, "004": { column: "ready" } });
-  assert.equal(apply(dir, landedEv()), 3);
-  assert.equal(cardOf(dir, "004").column, "ready");
-  for (const id of ["001", "002", "003"]) {
+  assert.equal(apply(dir, landedEv()), 4);
+  for (const id of ["001", "002", "003", "004"]) {
     const c = cardOf(dir, id);
     assert.equal(c.column, "done");
     const h = c.history.at(-1);
@@ -64,6 +63,12 @@ test("merge.landed moves the card that follows the branch to Done with the merge
   }
   // The same workspace name on another board is untouched.
   assert.equal(cardOf(dir, "001", "ws-other").column, "doing");
+});
+
+test("merge.landed leaves linked Backlog cards alone", () => {
+  const dir = seeded({ "001": { column: "backlog" } });
+  assert.equal(apply(dir, landedEv()), 0);
+  assert.equal(cardOf(dir, "001").column, "backlog");
 });
 
 test("merge.landed without a revision uses the tip; a revision that is no commit moves nothing", () => {
@@ -147,6 +152,27 @@ test("workTick: events are applied and the cursor advances; a reset only replace
   assert.equal(cardOf(dir2).column, "doing");
 });
 
+test("workTick applies consecutive main revisions and closes a card when both branches land", async () => {
+  const dir = seeded({
+    "001": {},
+    "002": { links: [L("branch", "feat"), L("branch", "feat/two")] },
+  });
+  const secondTip = "c".repeat(40);
+  const events = [
+    landedEv({ target: "main", method: "merge" }),
+    landedEv({ branch: "feat/two", target: "main", tip: secondTip, revision: secondTip, method: "fast-forward" }),
+  ];
+  writeCursor(dir, 1);
+  await workTick(dir, async () => ({ events, cursor: 3 }), () => NOW);
+  for (const [id, revision] of [["001", MERGE], ["002", secondTip]]) {
+    const card = cardOf(dir, id);
+    assert.equal(card.column, "done");
+    assert.equal(card.history.length, 1);
+    assert.ok(card.links.some((l) => l.kind === "merge" && l.ref === revision));
+  }
+  assert.equal(readCursor(dir), 3);
+});
+
 test("workTick: a second pass while one runs does nothing", async () => {
   const dir = seeded({ "001": {} });
   writeCursor(dir, 1);
@@ -174,4 +200,37 @@ test("workTick: a host that fails leaves the cursor and the cards; a store not m
   assert.equal(asked, 0, "nothing is read while settings are not moved");
   assert.equal(readCursor(dir2), 5, "the cursor waits, the events are read again");
   assert.equal(cardOf(dir2).column, "doing");
+});
+
+test("workTick refreshes streams after reading lands and retries an unavailable snapshot", async () => {
+  const dir = seeded({ "001": { column: "doing", links: [L("branch", "feat/one"), L("branch", "feat/two")],
+    landedBranches: [{ branch: "feat/one", tip: "a".repeat(40), revision: "b".repeat(40) }] } });
+  writeCursor(dir, 1);
+  const ev = { ...landedEv(), branch: "feat/two" };
+  const calls = [];
+  const call = async () => { calls.push("feed"); return { events: [ev], cursor: 2 }; };
+  await assert.rejects(workTick(dir, call, () => NOW, async () => null), /refresh work streams/);
+  assert.equal(readCursor(dir), 1);
+  await workTick(dir, call, () => NOW, async () => {
+    calls.push("streams");
+    return [{ workspaceId: WS, branch: "feat/one", ahead: 1, tip: "f".repeat(40) }];
+  });
+  assert.deepEqual(calls, ["feed", "feed", "streams"]);
+  assert.equal(readCursor(dir), 2);
+  const card = load(dir).boards[WS].cards["001"];
+  assert.equal(card.column, "doing");
+  assert.deepEqual(card.landedBranches.map((row) => row.branch), ["feat/two"]);
+});
+
+test("hosts without streams still deliver single-branch merges and defer multi-branch closure", async () => {
+  const dir = seeded({
+    "001": {},
+    "002": { links: [L("branch", "feat"), L("branch", "feat/two")],
+      landedBranches: [{ branch: "feat/two", tip: TIP, revision: MERGE }] },
+  });
+  writeCursor(dir, 1);
+  await workTick(dir, async () => ({ events: [landedEv()], cursor: 2 }), () => NOW, async () => undefined);
+  assert.equal(cardOf(dir, "001").column, "done");
+  assert.equal(cardOf(dir, "002").column, "doing");
+  assert.equal(readCursor(dir), 2);
 });

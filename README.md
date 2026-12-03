@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.18.2 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.19.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -17,13 +17,22 @@ Version 0.18.2 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
   word (Working, Asking you, Your review, Decide, Idle, Stopped, Blocked by,
   No agent), never colour alone. Doing reads by attention, and its cards no
   agent holds are one group with **Link an agent**.
+- **Unlinked work** shows branches with worktrees or running agents that
+  have no open card. **Track as card** adds the branch to Doing. **Ignore branch**
+  hides its current tip on this workspace's Board. Use **Show ignored branches**
+  and **Restore branch** to bring it back. A new commit also brings it back.
+  This strip needs a host with the work-stream read.
 - **Cards** show their state, the latest note while the agent works, who has
   them and the time left on the claim. Open a card for its notes, links,
   checklist and activity.
+- **Linked branches** can move a card to Done when the host observes the
+  sampled branch tip reach main, including through a fast-forward or manual
+  merge. The Board can also check Git ancestry for open branches it was
+  already tracking if the host missed the move.
 - **Drag a card** to move it, with Undo. A List view shows the same cards as
   lines grouped by stage.
 - **A shortcut under the Inbox**, if you add it, with the number of cards that
-  wait for you (Review, and blocked cards that ask for a decision).
+  wait for you (Review, blocked decisions, and unlinked branches).
 - **Drop a file** (screenshot, image, PDF, Markdown, CSV) on an open card: it
   becomes an artifact in the workspace and the card links it.
 - **Each board has its own settings** (the gear beside the title): the GitHub
@@ -40,7 +49,7 @@ Agents get the `board` tools in the workspaces where the Board is on:
 
 | Tool | Does |
 |---|---|
-| `list`, `next` | Read a board's cards (`detail: true` adds each body and latest note, cut to a size limit); take the first ready card with no blockers |
+| `list`, `next` | Read a board's cards. The controller also sees unlinked branches. (`detail: true` adds each body and latest note, cut to a size limit); take the first ready card with no blockers |
 | `claim`, `release` | Hold a card for a while (a lease the holder renews), or give it back |
 | `move` | Move a card between stages; Done needs the merge that closed it |
 | `edit` | Change a card's title and body, with what was there kept in its activity (not on cards imported from an issue) |
