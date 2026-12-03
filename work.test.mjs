@@ -152,6 +152,27 @@ test("workTick: events are applied and the cursor advances; a reset only replace
   assert.equal(cardOf(dir2).column, "doing");
 });
 
+test("workTick applies consecutive main revisions and closes a card when both branches land", async () => {
+  const dir = seeded({
+    "001": {},
+    "002": { links: [L("branch", "feat"), L("branch", "feat/two")] },
+  });
+  const secondTip = "c".repeat(40);
+  const events = [
+    landedEv({ target: "main", method: "merge" }),
+    landedEv({ branch: "feat/two", target: "main", tip: secondTip, revision: secondTip, method: "fast-forward" }),
+  ];
+  writeCursor(dir, 1);
+  await workTick(dir, async () => ({ events, cursor: 3 }), () => NOW);
+  for (const [id, revision] of [["001", MERGE], ["002", secondTip]]) {
+    const card = cardOf(dir, id);
+    assert.equal(card.column, "done");
+    assert.equal(card.history.length, 1);
+    assert.ok(card.links.some((l) => l.kind === "merge" && l.ref === revision));
+  }
+  assert.equal(readCursor(dir), 3);
+});
+
 test("workTick: a second pass while one runs does nothing", async () => {
   const dir = seeded({ "001": {} });
   writeCursor(dir, 1);
