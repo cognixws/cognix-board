@@ -26,8 +26,10 @@ Version 0.19.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
   them and the time left on the claim. Open a card for its notes, links,
   checklist and activity.
 - **Linked branches** can move a card to Done when the host verifies a move
-  it observed on main. If the host misses the move, the Board can still check
-  Git history for open branches it was already tracking.
+  it observed on main. The host can verify several consecutive lands from one
+  poll and keeps each observation for ten minutes. The Board can also check
+  Git history for open branches it was already tracking when the host missed
+  the move or the observation expired.
 - **Drag a card** to move it, with Undo. A List view shows the same cards as
   lines grouped by stage.
 - **A shortcut under the Inbox**, if you add it, with the number of cards that
