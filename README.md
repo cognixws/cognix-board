@@ -25,6 +25,9 @@ Version 0.19.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 - **Cards** show their state, the latest note while the agent works, who has
   them and the time left on the claim. Open a card for its notes, links,
   checklist and activity.
+- **Linked branches** can move a card to Done when the host verifies a move
+  it observed on main. If the host misses the move, the Board can still check
+  Git history for open branches it was already tracking.
 - **Drag a card** to move it, with Undo. A List view shows the same cards as
   lines grouped by stage.
 - **A shortcut under the Inbox**, if you add it, with the number of cards that
