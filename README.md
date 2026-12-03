@@ -19,7 +19,9 @@ Version 0.19.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
   agent holds are one group with **Link an agent**.
 - **Unlinked work** shows branches with worktrees or running agents that
   have no open card. **Track as card** adds the branch to Doing. **Ignore branch**
-  hides it on this workspace's Board. This strip needs a host with the work-stream read.
+  hides its current tip on this workspace's Board. Use **Show ignored branches**
+  and **Restore branch** to bring it back. A new commit also brings it back.
+  This strip needs a host with the work-stream read.
 - **Cards** show their state, the latest note while the agent works, who has
   them and the time left on the claim. Open a card for its notes, links,
   checklist and activity.

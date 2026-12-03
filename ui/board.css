@@ -638,7 +638,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 .bd-intake-name { flex: 1 1 13rem; min-width: 0; overflow-wrap: anywhere; }
 .bd-intake-name strong { font-weight: 600; }
 .bd-intake-name span { display: block; color: var(--bd-muted); font-size: var(--pc-fs-label); }
-.bd-intake-actions { display: flex; gap: 4px; }
+.bd-intake-actions { display: flex; flex-wrap: wrap; gap: 4px; }
 
 @media (max-width: 560px) {
   .bd-intake { padding-inline: 16px; }

@@ -26,7 +26,7 @@
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { load, save, trustedLinks, isDecision } from "./rules.mjs";
-import { applyLandedBranch } from "./intake.mjs";
+import { applyLandedBranch, mergeBranches } from "./intake.mjs";
 
 const NOTE_MAX = 300;
 const cursorFile = (dir) => join(dir, "work-cursor.json");
@@ -65,7 +65,9 @@ export function applyWork(store, ev, now, streams = []) {
     for (const board of Object.values(store.boards ?? {})) {
       if (!ev.workspaceIds?.includes(board.workspace)) continue;
       for (const card of Object.values(board.cards ?? {})) {
-        if (applyLandedBranch(board, card, { ...ev, revision }, streams, now)) changed++;
+        // Older hosts still deliver single-branch merge facts.
+        if (streams === null && mergeBranches(board, card).length > 1) continue;
+        if (applyLandedBranch(board, card, { ...ev, revision }, streams ?? [], now)) changed++;
       }
     }
   } else if (ev.type === "agent.started") {
@@ -95,15 +97,15 @@ export function applyWork(store, ev, now, streams = []) {
 // Host API call (path) -> body; it throws when the host cannot answer, and
 // then the cursor stays where it was.
 let running = false;
-export async function workTick(dir, call, now = () => new Date().toISOString(), streams = []) {
+export async function workTick(dir, call, now = () => new Date().toISOString(), readStreams = async () => []) {
   // One pass at a time: a slow read must not overlap the next tick and apply
   // the same events twice.
   if (running) return { events: 0, changed: 0 };
   running = true;
-  try { return await pass(dir, call, now, streams); } finally { running = false; }
+  try { return await pass(dir, call, now, readStreams); } finally { running = false; }
 }
 
-async function pass(dir, call, now, streams) {
+async function pass(dir, call, now, readStreams) {
   const cursor = readCursor(dir);
   // Settings not moved yet (mergeTick's rule): nothing is applied, so nothing
   // is read; the cursor stays and the events wait.
@@ -118,8 +120,11 @@ async function pass(dir, call, now, streams) {
   const events = out.reset ? [] : (out.events ?? []);
   let changed = 0;
   if (events.length) {
+    const hasLand = events.some((event) => event.type === "merge.landed");
+    const streams = hasLand ? await readStreams() : [];
+    if (streams === null) throw new Error("Could not refresh work streams for the merge feed.");
     const store = load(dir);
-    for (const ev of events) changed += applyWork(store, ev, now(), streams);
+    for (const ev of events) changed += applyWork(store, ev, now(), streams ?? null);
     if (changed) save(dir, store);
   }
   if (out.cursor !== cursor) writeCursor(dir, out.cursor);

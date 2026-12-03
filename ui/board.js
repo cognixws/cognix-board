@@ -106,7 +106,7 @@ const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, ta
   setOpen: false, form: null, formErr: "", saving: false, templates: undefined,
   // 0.16.0: Needs you past its three rows, Done past its recent rows, and
   // the Link an agent popover (D5).
-  needsAll: false, doneAll: false, linkPick: null, intakePage: 0 };
+  needsAll: false, doneAll: false, linkPick: null, intakePage: 0, showIgnored: false };
 const pendingIntake = new Map();
 let D = null;            // the last good GET /board answer
 let failed = false;      // the last read failed
@@ -458,27 +458,32 @@ function bannerHTML() {
 const INTAKE_PAGE_SIZE = 3;
 function intakeHTML() {
   const pending = pendingIntake.get(S.boardId);
-  const rows = (D?.unlinkedWork?.[S.boardId] ?? []).filter((row) => !pending?.has(row.branch));
-  if (!rows.length || failed) return "";
-  S.intakePage = Math.min(S.intakePage, Math.ceil(rows.length / INTAKE_PAGE_SIZE) - 1);
+  const unlinked = D?.unlinkedWork?.[S.boardId] ?? [];
+  const ignored = D?.ignoredWork?.[S.boardId] ?? [];
+  if (failed || (!unlinked.length && !ignored.length)) return "";
+  if (!ignored.length) S.showIgnored = false;
+  const rows = (S.showIgnored ? ignored : unlinked).filter((row) => !pending?.has(row.branch));
+  S.intakePage = Math.min(S.intakePage, Math.max(0, Math.ceil(rows.length / INTAKE_PAGE_SIZE) - 1));
   const start = S.intakePage * INTAKE_PAGE_SIZE;
   const more = start + INTAKE_PAGE_SIZE < rows.length;
   return `<section class="bd-intake" aria-labelledby="bd-intake-title">
-    <div class="bd-intake-head"><h2 id="bd-intake-title">Unlinked work</h2>
+    <div class="bd-intake-head"><h2 id="bd-intake-title">${S.showIgnored ? "Ignored branches" : "Unlinked work"}</h2>
       <div class="bd-intake-actions">${S.intakePage ? '<button class="bd-btn is-quiet" type="button" id="bd-intake-prev" data-act="intake-prev">Previous branches</button>' : ""}
-        ${more ? '<button class="bd-btn is-quiet" type="button" id="bd-intake-next" data-act="intake-next">More branches</button>' : ""}</div>
+        ${more ? '<button class="bd-btn is-quiet" type="button" id="bd-intake-next" data-act="intake-next">More branches</button>' : ""}
+        ${ignored.length ? `<button class="bd-btn is-quiet" type="button" id="bd-intake-switch" data-act="intake-switch">${S.showIgnored ? "Show unlinked work" : "Show ignored branches"}</button>` : ""}</div>
     </div>
-    <ul class="bd-panel bd-intake-list">${rows.slice(start, start + INTAKE_PAGE_SIZE).map(({ branch, agents }) => `<li class="bd-intake-row">
+    ${rows.length ? `<ul class="bd-panel bd-intake-list">${rows.slice(start, start + INTAKE_PAGE_SIZE).map(({ branch, agents, tip }) => `<li class="bd-intake-row">
       <div class="bd-intake-name"><strong>${esc(branch)}</strong>${agents.length ? `<span>${esc(agents.map((agent) => agent.name || agent.id).join(", "))}</span>` : ""}</div>
       <div class="bd-intake-actions" data-align-row>
-        <button class="bd-btn" type="button" id="bd-track-${esc(branch)}" aria-label="Track as card: ${esc(branch)}" data-act="intake-track" data-branch="${esc(branch)}">Track as card</button>
-        <button class="bd-btn is-quiet" type="button" id="bd-ignore-${esc(branch)}" aria-label="Ignore branch: ${esc(branch)}" data-act="intake-ignore" data-branch="${esc(branch)}">Ignore branch</button>
+        ${S.showIgnored ? `<button class="bd-btn" type="button" id="bd-unignore-${esc(branch)}" aria-label="Restore branch: ${esc(branch)}" data-act="intake-unignore" data-branch="${esc(branch)}" data-tip="${esc(tip ?? "")}">Restore branch</button>` : `
+        <button class="bd-btn" type="button" id="bd-track-${esc(branch)}" aria-label="Track as card: ${esc(branch)}" data-act="intake-track" data-branch="${esc(branch)}" data-tip="${esc(tip ?? "")}">Track as card</button>
+        <button class="bd-btn is-quiet" type="button" id="bd-ignore-${esc(branch)}" aria-label="Ignore branch: ${esc(branch)}" data-act="intake-ignore" data-branch="${esc(branch)}" data-tip="${esc(tip ?? "")}">Ignore branch</button>`}
       </div>
-    </li>`).join("")}</ul>
+    </li>`).join("")}</ul>` : ""}
   </section>`;
 }
 
-async function changeIntake(branch, action) {
+async function changeIntake(branch, action, tip) {
   const board = S.boardId;
   const pending = pendingIntake.get(board) ?? new Set();
   pendingIntake.set(board, pending);
@@ -486,12 +491,15 @@ async function changeIntake(branch, action) {
   render();
   (root.querySelector(".bd-intake button") || root.querySelector("#bd-board-pick"))?.focus();
   try {
-    const result = await call("/intake", { board, branch, action });
+    const result = await call("/intake", { board, branch, action, tip: tip || undefined });
     if (D?.unlinkedWork?.[board]) {
       D.unlinkedWork[board] = D.unlinkedWork[board].filter((row) => row.branch !== branch);
     }
     if (result.card && S.boardId === board) flash(result.card.id);
-    toast(action === "track" ? "Card added to Doing." : "Branch ignored.");
+    if (action === "unignore" && D?.ignoredWork?.[board]) {
+      D.ignoredWork[board] = D.ignoredWork[board].filter((row) => row.branch !== branch);
+    }
+    toast({ track: "Card added to Doing.", ignore: "Branch ignored.", unignore: "Branch restored." }[action]);
     await refresh(true);
   } catch (error) {
     toast(error.message);
@@ -1006,8 +1014,15 @@ function act(name, el) {
       render();
       (root.querySelector("#" + el.id) || root.querySelector(".bd-intake button"))?.focus();
       break;
-    case "intake-track": changeIntake(el.dataset.branch, "track"); break;
-    case "intake-ignore": changeIntake(el.dataset.branch, "ignore"); break;
+    case "intake-switch":
+      S.showIgnored = !S.showIgnored;
+      S.intakePage = 0;
+      render();
+      root.querySelector("#bd-intake-switch")?.focus();
+      break;
+    case "intake-track": changeIntake(el.dataset.branch, "track", el.dataset.tip); break;
+    case "intake-ignore": changeIntake(el.dataset.branch, "ignore", el.dataset.tip); break;
+    case "intake-unignore": changeIntake(el.dataset.branch, "unignore", el.dataset.tip); break;
     case "needs-toggle": S.needsOpen = !S.needsOpen; render(); break;
     case "view": S.view = el.dataset.view === "list" ? "list" : "board"; S.move = null; if (pageState) pageState.set("view", S.view).catch(() => {}); render(); break;
     case "collapse": if (el.dataset.stage === "done") setDoneOpen(false); render(); break;
@@ -1142,7 +1157,7 @@ root.addEventListener("input", (e) => {
   else if (S.form && e.target.dataset.set) S.form[e.target.dataset.set] = e.target.value;
 });
 function openBoard(id) {
-  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.needsAll = false; S.doneAll = false; S.linkPick = null; S.intakePage = 0;
+  S.boardId = id; S.savedBoard = id; S.open = null; S.q = ""; S.tab = null; S.needsAll = false; S.doneAll = false; S.linkPick = null; S.intakePage = 0; S.showIgnored = false;
   S.setOpen = false; S.form = null;
   if (pageState) pageState.set("board", id).catch(() => {});
 }

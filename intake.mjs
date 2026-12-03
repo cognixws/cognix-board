@@ -12,9 +12,14 @@ export function createStreamReader(call) {
       if (!force && Date.now() - at < 10_000) return rows;
       if (force && pending) await pending;
       pending ??= call("/api/ext/v1/work/streams").then(
-        (out) => { rows = Array.isArray(out?.streams) ? out.streams : []; return rows; },
+        (out) => {
+          if (!Array.isArray(out?.streams)) return null;
+          rows = out.streams;
+          at = Date.now();
+          return rows;
+        },
         () => null,
-      ).finally(() => { at = Date.now(); pending = undefined; });
+      ).finally(() => { pending = undefined; });
       return pending;
     },
   };
@@ -31,7 +36,7 @@ export function mergeBranches(board, card, streams = []) {
   return branch ? [branch] : [];
 }
 
-export function unlinkedWork(store, streams, workspaceId) {
+export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
   const board = store.boards?.[workspaceId];
   const linked = new Set();
   for (const card of Object.values(board?.cards ?? {})) {
@@ -39,26 +44,44 @@ export function unlinkedWork(store, streams, workspaceId) {
       for (const branch of mergeBranches(board, card, streams)) linked.add(branch);
     }
   }
-  const ignored = new Set(board?.ignoredBranches ?? []);
+  const ignored = new Map((board?.ignoredBranches ?? []).filter((row) => row?.tip).map(({ branch, tip }) => [branch, tip]));
   const rows = new Map();
   for (const stream of streams) {
-    const { branch, agentId, agentName, workspaceId: workspace, merged, ahead, dirty, lastCommitAt } = stream;
-    if (workspace !== workspaceId || !branch || merged || ignored.has(branch) || linked.has(branch)) continue;
-    if (!rows.has(branch)) rows.set(branch, { branch, ahead, dirty, lastCommitAt, agents: [] });
-    if (agentId && !rows.get(branch).agents.some((agent) => agent.id === agentId)) {
+    const { branch, agentId, agentName, workspaceId: workspace, merged, ahead, dirty, lastCommitAt, tip, running } = stream;
+    if (workspace !== workspaceId || !branch || merged || linked.has(branch) || (ignored.has(branch) && ignored.get(branch) === tip) !== showIgnored) continue;
+    if (!rows.has(branch)) rows.set(branch, { branch, tip, ahead, dirty, lastCommitAt, agents: [] });
+    if (agentId && running !== false && !rows.get(branch).agents.some((agent) => agent.id === agentId)) {
       rows.get(branch).agents.push({ id: agentId, name: agentName });
     }
   }
   return [...rows.values()].sort((a, b) => a.branch.localeCompare(b.branch));
 }
 
-export function intakeAction(store, streams, workspace, branch, action, now) {
-  if (!workspace || !unlinkedWork(store, streams, workspace.id).some((row) => row.branch === branch)) {
+// This runs only after a successful snapshot for an enabled workspace.
+export function pruneIgnored(board, streams) {
+  if (!board?.ignoredBranches?.length) return false;
+  const available = new Map(streams.filter((row) => row.workspaceId === board.workspace && !row.merged).map(({ branch, tip }) => [branch, tip]));
+  const keep = board.ignoredBranches.filter((row) => row?.tip && row.tip === available.get(row.branch));
+  if (keep.length === board.ignoredBranches.length) return false;
+  board.ignoredBranches = keep;
+  return true;
+}
+
+export function intakeAction(store, streams, workspace, branch, action, now, tip) {
+  const row = workspace && unlinkedWork(store, streams, workspace.id, action === "unignore")
+    .find((row) => row.branch === branch && (tip === undefined || tip === row.tip));
+  if (!row) {
     throw new Error("That branch is no longer available.");
   }
   const board = store.boards[workspace.id] ??= newBoard(workspace.id, workspace.name);
+  pruneIgnored(board, streams);
+  if (action === "unignore") {
+    board.ignoredBranches = board.ignoredBranches.filter((entry) => entry.branch !== branch);
+    return null;
+  }
   if (action === "ignore") {
-    board.ignoredBranches = [...(board.ignoredBranches ?? []), branch];
+    if (!row.tip) throw new Error("The Board could not check the branch tip. Try again in a moment.");
+    board.ignoredBranches = [...(board.ignoredBranches ?? []), { branch, tip: row.tip }];
     return null;
   }
   const who = { workspace: workspace.id, agent: "owner (page)", person: true, now };
@@ -72,12 +95,16 @@ export function applyLandedBranch(board, card, ev, streams, now) {
   if (!MERGE_WATCH.includes(card.column) && card.column !== "ready") return false;
   const branches = mergeBranches(board, card, streams);
   if (!branches.includes(ev.branch)) return false;
+  const advanced = ({ branch, tip }) => streams.some((stream) => stream.workspaceId === board.workspace &&
+    stream.branch === branch && stream.ahead > 0 && stream.tip !== tip);
+  if (advanced(ev)) return false;
   const landed = (card.landedBranches ?? []).filter((row) => branches.includes(row.branch) && row.branch !== ev.branch &&
-    !streams.some((stream) => stream.workspaceId === board.workspace && stream.branch === row.branch && stream.ahead > 0 && stream.tip !== row.tip));
+    !advanced(row));
   if (branches.every((branch) => branch === ev.branch || landed.some((row) => row.branch === branch))) {
     landCard(card, ev.branch, ev.revision, now);
   } else {
-    if (card.landedBranches?.some((row) => row.branch === ev.branch && row.tip === ev.tip && row.revision === ev.revision)) return false;
+    if (landed.length + 1 === card.landedBranches?.length &&
+        card.landedBranches.some((row) => row.branch === ev.branch && row.tip === ev.tip && row.revision === ev.revision)) return false;
     card.landedBranches = [...landed, { branch: ev.branch, revision: ev.revision, tip: ev.tip }];
   }
   return true;

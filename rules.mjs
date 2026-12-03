@@ -375,6 +375,7 @@ export function landCard(card, branch, revision, now) {
   delete card.mergeWatch;
   delete card.landedBranches;
   delete card.observedOpenBranches;
+  delete card.mergeTips;
   card.column = "done";
   card.updatedAt = now;
   card.history.push({ at: now, by: "board", kind: "moved", event: `moved to done: merge ${revision}`, to: "done", reason: `merge ${revision}`, observed: true, branch });
@@ -512,6 +513,7 @@ export const ops = {
       if (kind === "branch") {
         if (card.landedBranches) card.landedBranches = card.landedBranches.filter((row) => row.branch !== ref);
         delete card.observedOpenBranches;
+        delete card.mergeTips;
       }
       card.links = links;
       card.updatedAt = now;

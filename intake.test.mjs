@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { createServer } from "node:http";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createHandler } from "./process.mjs";
+import { closeAll } from "./store.mjs";
 
-import { createStreamReader, intakeAction, unlinkedWork } from "./intake.mjs";
-import { newBoard } from "./rules.mjs";
+import { createStreamReader, intakeAction, pruneIgnored, unlinkedWork } from "./intake.mjs";
+import { load, newBoard } from "./rules.mjs";
 import { runTool } from "./tools.mjs";
 import { applyWork } from "./work.mjs";
 
@@ -11,7 +17,7 @@ const now = "2026-12-02T12:00:00.000Z";
 const branch = "feat/work";
 const start = (store, name = branch, action = "track", streams = [stream(name)]) =>
   intakeAction(store, streams, workspace, name, action, now);
-const stream = (name = branch, fields = {}) => ({ workspaceId: workspace.id, branch: name, ahead: 1, ...fields });
+const stream = (name = branch, fields = {}) => ({ workspaceId: workspace.id, branch: name, ahead: 1, tip: "a".repeat(40), ...fields });
 const branchLink = (ref) => ({ kind: "branch", ref, by: "owner (page)" });
 const merge = (store, name = branch, revision = "b".repeat(40), streams = []) =>
   applyWork(store, { type: "merge.landed", workspaceIds: [workspace.id], branch: name, tip: "a".repeat(40), revision }, now, streams);
@@ -49,7 +55,7 @@ test("track links a Doing card, repeat refuses, and merge closes the card once",
 test("ignore persists on the workspace and merge does not create a card", () => {
   const { store, board } = fixture();
   assert.equal(start(store, branch, "ignore"), null);
-  assert.deepEqual(board.ignoredBranches, [branch]);
+  assert.deepEqual(board.ignoredBranches, [{ branch, tip: stream().tip }]);
   assert.deepEqual(unlinkedWork(store, [stream()], workspace.id), []);
   assert.throws(() => start(store), /no longer available/);
   assert.equal(merge(store), 0);
@@ -94,7 +100,7 @@ test("a card holder's work branch suppresses intake and closes its card", () => 
   const card = start(store);
   card.links = [];
   card.assignee = { agent: "worker" };
-  const rows = [stream(branch, { agentId: "worker" })];
+  const rows = [stream(branch, { agentId: "worker", running: false, merged: true, ahead: 0 })];
   assert.deepEqual(unlinkedWork(store, rows, workspace.id), []);
   assert.equal(merge(store, branch, undefined, rows), 1);
   assert.equal(card.column, "done");
@@ -130,4 +136,55 @@ test("an older host can omit the stream read without breaking board list", async
   const reader = createStreamReader(async () => { throw new Error("404"); });
   assert.equal(await reader.read(), null);
   assert.deepEqual(unlinkedWork(store, reader.rows, workspace.id), []);
+});
+
+test("Ignore applies to one tip, and a fresh snapshot prunes obsolete or missing branches", () => {
+  const { store, board } = fixture();
+  start(store, branch, "ignore");
+  const advanced = [stream(branch, { tip: "f".repeat(40) })];
+  assert.deepEqual(unlinkedWork(store, advanced, workspace.id).map((row) => row.branch), [branch]);
+  assert.equal(pruneIgnored(board, advanced), true);
+  assert.deepEqual(board.ignoredBranches, []);
+  start(store, branch, "ignore");
+  assert.equal(pruneIgnored(board, []), true);
+  assert.deepEqual(board.ignoredBranches, []);
+  board.ignoredBranches = [branch];
+  assert.equal(unlinkedWork(store, [stream()], workspace.id).length, 1);
+  assert.equal(pruneIgnored(board, [stream()]), true);
+});
+
+test("POST /intake checks the relay and fresh tip, persists Ignore, restores and tracks", async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), "board-intake-"));
+  let snapshot = [stream()];
+  const server = createServer(createHandler({
+    dataDir: dir, secret: "relay", streams: async (force) => {
+      assert.equal(force, true);
+      return snapshot;
+    },
+    workspaces: async () => [workspace],
+  }));
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  t.after(async () => {
+    await new Promise((resolve) => server.close(resolve));
+    closeAll();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const post = (action, secret = "relay", tip = stream().tip) => fetch(
+    `http://127.0.0.1:${server.address().port}/intake`,
+    { method: "POST", headers: { "x-picode-proxy-secret": secret }, body: JSON.stringify({ board: workspace.id, branch, action, tip }) },
+  );
+  assert.equal((await post("ignore", "wrong")).status, 403);
+  assert.equal((await post("unknown")).status, 400);
+  snapshot = null;
+  assert.equal((await post("ignore")).status, 400);
+  snapshot = [stream()];
+  assert.equal((await post("ignore", "relay", "f".repeat(40))).status, 400);
+  assert.equal((await post("ignore")).status, 200);
+  closeAll();
+  assert.deepEqual(load(dir).boards[workspace.id].ignoredBranches, [{ branch, tip: stream().tip }]);
+  assert.equal((await post("unignore")).status, 200);
+  assert.deepEqual(load(dir).boards[workspace.id].ignoredBranches, []);
+  const tracked = await post("track");
+  assert.equal(tracked.status, 200);
+  assert.equal((await tracked.json()).card.column, "doing");
 });

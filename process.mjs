@@ -14,9 +14,9 @@ import {
   parseRepo, parseApiBase, fetchIssues, syncStore, mirrorableNotes,
   mirrorNotes, providerId, backoffMs,
 } from "./github.mjs";
-import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch } from "./rules.mjs";
+import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch, landCard } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
-import { applyLandedBranch, createStreamReader, intakeAction, mergeBranches, unlinkedWork } from "./intake.mjs";
+import { createStreamReader, intakeAction, mergeBranches, pruneIgnored, unlinkedWork } from "./intake.mjs";
 import { workTick } from "./work.mjs";
 import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
@@ -126,7 +126,7 @@ export function hostCall(path, { method = "GET", body } = {}) {
       res.on("data", (c) => { data += c; });
       res.on("end", () => {
         if (res.statusCode < 200 || res.statusCode >= 300) {
-          reject(new Error(`${method} ${path} answered ${res.statusCode}: ${data.slice(0, 200)}`));
+          reject(Object.assign(new Error(`${method} ${path} answered ${res.statusCode}: ${data.slice(0, 200)}`), { status: res.statusCode }));
           return;
         }
         if (!data.trim()) { resolve({}); return; } // 204: the badge answers with no body
@@ -248,31 +248,47 @@ export async function mergeTick(dir = dataDir, read = hostMergeRead, now = () =>
       const q = mergeQuestion(board, card);
       if (q) {
         const branches = mergeBranches(board, card);
-        asks.push({ key, ck, q, branches });
+        asks.push({ key, ck, q, branches, tips: card.mergeTips ?? {}, landed: card.landedBranches ?? [] });
       }
     }
   }
   if (dropped) save(dir, store);
   let moved = 0;
-  for (const { key, ck, q, branches } of asks) {
+  for (const { key, ck, q, branches, tips, landed } of asks) {
     if (branches.length > 1) {
-      const answers = await Promise.all(branches.map((branch) => read({ workspace: q.workspace, branch })));
+      const answers = await Promise.all(branches.map((branch) => read({
+        workspace: q.workspace, branch, tip: Object.hasOwn(tips, branch) ? tips[branch] :
+          landed.find((row) => row.branch === branch)?.tip || "",
+      })));
       const fresh = load(dir);
       const board = fresh.boards[key], card = board?.cards?.[ck];
-      if (!card || !mergeQuestion(board, card) || JSON.stringify(mergeBranches(board, card)) !== JSON.stringify(branches)) continue;
-      const open = new Set(answers.filter((answer) => answer?.branch && !answer.merged).map((answer) => answer.branch));
-      const observed = card.observedOpenBranches || open.size > 0;
-      if (!observed && !card.landedBranches?.length) continue;
-      card.observedOpenBranches = observed;
-      if (open.size && card.landedBranches) {
-        card.landedBranches = card.landedBranches.filter((row) => !open.has(row.branch));
+      if (!card || !mergeQuestion(board, card) || JSON.stringify(mergeBranches(board, card)) !== JSON.stringify(branches) ||
+          JSON.stringify(card.mergeTips ?? {}) !== JSON.stringify(tips) ||
+          JSON.stringify(card.landedBranches ?? []) !== JSON.stringify(landed)) continue;
+      const valid = answers.map((answer, i) => answer?.branch === branches[i] ? answer : null);
+      const reported = new Map(landed.map((row) => [row.branch, row]));
+      const revisions = valid.map((answer) => {
+        if (!answer) return "";
+        if (answer.merged) return answer.revision || answer.tip;
+        const evidence = reported.get(answer.branch);
+        // Squash/rebase lands may only have feed evidence. A current read
+        // must still confirm that the branch has the very same tip.
+        return answer.tip && evidence?.tip === answer.tip ? evidence.revision : "";
+      });
+      const open = new Set(valid.filter((answer, i) => answer && !revisions[i]).map((answer) => answer.branch));
+      const current = { ...tips, ...Object.fromEntries(valid.filter((answer) => answer?.tip).map(({ branch, tip }) => [branch, tip])) };
+      const observed = !!card.observedOpenBranches || open.size > 0;
+      const remaining = landed.filter((row) => !open.has(row.branch));
+      if ((observed || remaining.length) && revisions.every(Boolean)) {
+        landCard(card, valid.at(-1).branch, revisions.at(-1), now());
+        moved++;
+      } else {
+        if (JSON.stringify(current) === JSON.stringify(tips) && remaining.length === landed.length &&
+            observed === !!card.observedOpenBranches) continue;
+        card.mergeTips = current;
+        card.observedOpenBranches = observed;
+        if (remaining.length !== landed.length) card.landedBranches = remaining;
       }
-      for (const answer of answers) {
-        if (answer?.merged && answer.branch && (answer.revision || answer.tip)) {
-          applyLandedBranch(board, card, { ...answer, revision: answer.revision || answer.tip }, [], now());
-        }
-      }
-      if (card.column === "done") moved++;
       save(dir, fresh);
       continue;
     }
@@ -426,7 +442,7 @@ function readBody(req) {
 }
 
 const streamReader = createStreamReader(hostCall);
-const hostStreams = (force) => process.env.PICODE_URL && process.env.PICODE_EXT_TOKEN ? streamReader.read(force) : [];
+const hostStreams = (force) => process.env.PICODE_URL && process.env.PICODE_EXT_TOKEN ? streamReader.read(force) : null;
 
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
@@ -486,6 +502,11 @@ function route(dirs) {
     if (req.method === "GET" && url.pathname === "/board") {
       const [workspaces, streams, agents] = await Promise.all([dirs.workspaces(), dirs.streams(), dirs.agents(load(dirs.dataDir))]);
       const store = load(dirs.dataDir);
+      let pruned = false;
+      if (streams) {
+        for (const ws of workspaces ?? []) pruned = pruneIgnored(store.boards[ws.id], streams) || pruned;
+      }
+      if (pruned) save(dirs.dataDir, store);
       json(res, 200, {
         boards: store.boards ?? {},
         // Each board's own settings, defaults filled, and its GitHub sync.
@@ -493,6 +514,7 @@ function route(dirs) {
         github: Object.fromEntries(Object.entries(store.boards ?? {}).map(([k, b]) => [k, githubView(b, status, dirs.token())])),
         token: dirs.token(), settingsMoved: store.settingsMoved ?? null,
         workspaces, unlinkedWork: Object.fromEntries((workspaces ?? []).map((ws) => [ws.id, unlinkedWork(store, streams ?? streamReader.rows, ws.id)])),
+        ignoredWork: Object.fromEntries((workspaces ?? []).map((ws) => [ws.id, unlinkedWork(store, streams ?? streamReader.rows, ws.id, true)])),
         adopted: store.adopted ?? null,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
         agents: agentsOnCards(store, agents),
@@ -509,12 +531,12 @@ function route(dirs) {
       }
       try {
         const args = JSON.parse(await readBody(req) || "{}");
-        if (!["track", "ignore"].includes(args.action)) throw new Error("Choose Track as card or Ignore branch.");
+        if (!["track", "ignore", "unignore"].includes(args.action)) throw new Error("Choose a branch action.");
         const [workspaces, streams] = await Promise.all([dirs.workspaces(), dirs.streams(true)]);
         if (!streams) throw new Error("The Board could not check branches. Try again in a moment.");
         const workspace = workspaces?.find((ws) => ws.id === args.board);
         const store = load(dirs.dataDir);
-        const card = intakeAction(store, streams, workspace, args.branch, args.action, new Date().toISOString());
+        const card = intakeAction(store, streams, workspace, args.branch, args.action, new Date().toISOString(), args.tip);
         save(dirs.dataDir, store);
         json(res, 200, { ok: true, card: card ? summary(card) : null });
       } catch (e) { json(res, 400, { error: e.message }); }
@@ -713,7 +735,15 @@ if (isMain || !process.argv[1]) {
   let lastWorkError = "";
   const workTimer = setInterval(() => {
     if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
-    workTick(dataDir, hostCall, undefined, streamReader.rows).then(() => { lastWorkError = ""; }, (e) => {
+    workTick(dataDir, hostCall, undefined, async () => {
+      try {
+        const out = await hostCall("/api/ext/v1/work/streams");
+        return Array.isArray(out.streams) ? out.streams : null;
+      } catch (error) {
+        if (error.status === 404) return undefined; // multi-branch cards use the ancestry poll on older hosts
+        throw error;
+      }
+    }).then(() => { lastWorkError = ""; }, (e) => {
       if (e.message === lastWorkError) return;
       lastWorkError = e.message;
       console.log(`board: work door: ${e.message}`);
@@ -734,6 +764,11 @@ if (isMain || !process.argv[1]) {
       const streams = await hostStreams();
       const fresh = streams ?? streamReader.rows;
       const store = load(dataDir);
+      let pruned = false;
+      if (streams) {
+        for (const ws of on) pruned = pruneIgnored(store.boards[ws.id], streams) || pruned;
+      }
+      if (pruned) save(dataDir, store);
       const unlinked = on.reduce((sum, ws) => sum + unlinkedWork(store, fresh, ws.id).length, 0);
       await badgeTick(dataDir, hostCall, on.map((w) => w.id), Date.now(), unlinked);
       lastBadgeError = "";

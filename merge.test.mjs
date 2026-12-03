@@ -156,7 +156,7 @@ test("row: another branch linked after the watch began starts the watch again", 
   // The second branch is already merged. The first must land too.
   await tick(dir, ({ branch }) => ({ ...(branch === "first" ? open : landed), branch }));
   assert.equal(cardOf(dir).column, "review");
-  assert.deepEqual(cardOf(dir).landedBranches.map((row) => row.branch), ["second"]);
+  assert.deepEqual(cardOf(dir).mergeTips, { first: TIP, second: TIP });
   await tick(dir, ({ branch }) => ({ ...landed, branch }));
   assert.equal(cardOf(dir).column, "done");
 });
@@ -166,4 +166,30 @@ test("row: a store from before 0.9.0 (settings not moved yet) is not asked about
   const h = host(open);
   await tick(dir, h.read);
   assert.equal(h.asked.length, 0);
+});
+
+test("multi-branch polling remembers each tip, requires complete answers and resolves a deleted ref", async () => {
+  const links = ["feat/one", "feat/two"].map((ref) => ({ kind: "branch", ref, by: AGENT }));
+  const dir = seeded({ "001": { links } });
+  const tips = { "feat/one": TIP, "feat/two": "c".repeat(40) };
+  await tick(dir, host((q) => ({ ...open, branch: q.branch, tip: tips[q.branch] })).read);
+  assert.deepEqual(cardOf(dir).mergeTips, tips);
+  const store = load(dir);
+  store.boards[WS].cards["001"].landedBranches = [{ branch: "feat/one", tip: TIP, revision: MERGE }];
+  save(dir, store);
+  const part = host((q) => q.branch === "feat/one" ? null : { ...landed, branch: q.branch, tip: q.tip });
+  assert.equal((await tick(dir, part.read)).moved, 0);
+  assert.equal(cardOf(dir).column, "review");
+  const complete = host((q) => ({ ...landed, exists: q.branch !== "feat/one", branch: q.branch, tip: q.tip }));
+  assert.equal((await tick(dir, complete.read)).moved, 1);
+  assert.equal(complete.asked[0].tip, TIP);
+  assert.equal(cardOf(dir).column, "done");
+});
+
+test("multi-branch polling keeps a squash event confirmed by the current tip", async () => {
+  const links = ["feat/squashed", "feat/other"].map((ref) => ({ kind: "branch", ref, by: AGENT }));
+  const dir = seeded({ "001": { links, landedBranches: [{ branch: "feat/squashed", tip: TIP, revision: MERGE }] } });
+  const complete = host((q) => ({ ...(q.branch === "feat/squashed" ? open : landed), branch: q.branch }));
+  assert.equal((await tick(dir, complete.read)).moved, 1);
+  assert.equal(cardOf(dir).column, "done");
 });

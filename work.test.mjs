@@ -180,3 +180,36 @@ test("workTick: a host that fails leaves the cursor and the cards; a store not m
   assert.equal(readCursor(dir2), 5, "the cursor waits, the events are read again");
   assert.equal(cardOf(dir2).column, "doing");
 });
+
+test("workTick refreshes streams after reading lands and retries an unavailable snapshot", async () => {
+  const dir = seeded({ "001": { column: "doing", links: [L("branch", "feat/one"), L("branch", "feat/two")],
+    landedBranches: [{ branch: "feat/one", tip: "a".repeat(40), revision: "b".repeat(40) }] } });
+  writeCursor(dir, 1);
+  const ev = { ...landedEv(), branch: "feat/two" };
+  const calls = [];
+  const call = async () => { calls.push("feed"); return { events: [ev], cursor: 2 }; };
+  await assert.rejects(workTick(dir, call, () => NOW, async () => null), /refresh work streams/);
+  assert.equal(readCursor(dir), 1);
+  await workTick(dir, call, () => NOW, async () => {
+    calls.push("streams");
+    return [{ workspaceId: WS, branch: "feat/one", ahead: 1, tip: "f".repeat(40) }];
+  });
+  assert.deepEqual(calls, ["feed", "feed", "streams"]);
+  assert.equal(readCursor(dir), 2);
+  const card = load(dir).boards[WS].cards["001"];
+  assert.equal(card.column, "doing");
+  assert.deepEqual(card.landedBranches.map((row) => row.branch), ["feat/two"]);
+});
+
+test("hosts without streams still deliver single-branch merges and defer multi-branch closure", async () => {
+  const dir = seeded({
+    "001": {},
+    "002": { links: [L("branch", "feat"), L("branch", "feat/two")],
+      landedBranches: [{ branch: "feat/two", tip: TIP, revision: MERGE }] },
+  });
+  writeCursor(dir, 1);
+  await workTick(dir, async () => ({ events: [landedEv()], cursor: 2 }), () => NOW, async () => undefined);
+  assert.equal(cardOf(dir, "001").column, "done");
+  assert.equal(cardOf(dir, "002").column, "doing");
+  assert.equal(readCursor(dir), 2);
+});
