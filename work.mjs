@@ -58,7 +58,7 @@ function followers(store, ev) {
 }
 
 // Start events and stream snapshots use the same workspace and creator check.
-function applyWorkRef(store, row, now) {
+function applyWorkRef(store, row, now, snapshot = false) {
   const board = store.boards?.[row.workspaceId];
   if (!board || board.workspace !== row.workspaceId || !row.agentId || !row.ref ||
       !Object.hasOwn(board.cards ?? {}, row.ref)) return null;
@@ -68,16 +68,26 @@ function applyWorkRef(store, row, now) {
   const who = { agent: "board", now };
   const agent = linkObservedWork(board, card, "agent", row.agentId, row.agentName, who);
   const branch = linkObservedWork(board, card, "branch", row.branch, "", who);
-  const moved = trustedLinks(board, card).some((link) => link.kind === "agent" && link.ref === row.agentId) &&
-    promoteStarted(card, row.agentId, now);
-  return { card, changed: agent || branch || moved };
+  const linked = trustedLinks(board, card).some((link) => link.kind === "agent" && link.ref === row.agentId);
+  // Record the first start even if the card is already in Doing or otherwise
+  // ineligible. A later release must survive repeated snapshots.
+  const seenStart = card.history.some((entry) =>
+    entry.observed && entry.reason === "agent started" && entry.agent === row.agentId);
+  const started = linked && (!snapshot || (row.running === true && !seenStart));
+  if (started && promoteStarted(card, row.agentId, now)) return { card, changed: true };
+  if (started && !seenStart) {
+    card.updatedAt = now;
+    card.history.push({ at: now, by: "board", kind: "observed", event: "the agent started", reason: "agent started", observed: true, agent: row.agentId });
+    return { card, changed: true };
+  }
+  return { card, changed: agent || branch };
 }
 
 export function reconcileWorkRefs(store, streams, now) {
   if (!store.settingsMoved) return false;
   let changed = false;
   for (const row of streams) {
-    if (applyWorkRef(store, row, now)?.changed) changed = true;
+    if (applyWorkRef(store, row, now, true)?.changed) changed = true;
   }
   return changed;
 }
@@ -100,7 +110,7 @@ export function applyWork(store, ev, now, streams = []) {
     const observed = applyWorkRef(store, ev, now);
     if (observed?.changed) changed++;
     for (const { card } of followers(store, ev)) {
-      if (card !== observed?.card && promoteStarted(card, ev.agentId, now)) changed++;
+      if (promoteStarted(card, ev.agentId, now) && (card !== observed?.card || !observed.changed)) changed++;
     }
   } else if (ev.type === "agent.answered") {
     for (const { card } of followers(store, ev)) {

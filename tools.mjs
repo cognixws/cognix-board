@@ -117,7 +117,8 @@ export function runTool(store, req, now = new Date().toISOString(), found = null
       if (args.kind === "agent" && !args.remove) {
         const row = streams.find((stream) => stream.workspaceId === here.workspace && stream.agentId === found.id);
         linkObservedWork(here, card, "branch", row?.branch, "", who);
-        if (store.settingsMoved && !outside && (row?.running ?? found.running) === true &&
+        const running = row?.running ?? (here.workspace && found.workspaceId === here.workspace && found.running);
+        if (store.settingsMoved && !outside && running === true &&
             trustedLinks(here, card).some((link) => link.kind === "agent" && link.ref === found.id)) {
           promoteStarted(card, found.id, now);
         }

@@ -218,10 +218,10 @@ export async function hostAgentFind(ref) {
 export function findAgent(list, ref) {
   const want = String(ref ?? "").trim();
   const byId = list.find((a) => a.id === want);
-  if (byId) return { id: byId.id, name: byId.name || byId.id, running: byId.running };
+  if (byId) return { id: byId.id, name: byId.name || byId.id, running: byId.running, workspaceId: byId.workspaceId };
   const hits = list.filter((a) => want && String(a.name ?? "").trim() === want);
   if (hits.length > 1) return { ambiguous: hits.map((a) => `${a.name} (${a.id})`) };
-  return hits[0] ? { id: hits[0].id, name: hits[0].name, running: hits[0].running } : null;
+  return hits[0] ? { id: hits[0].id, name: hits[0].name, running: hits[0].running, workspaceId: hits[0].workspaceId } : null;
 }
 
 // Whether a branch landed (merge:read): the host's answer, or null when it

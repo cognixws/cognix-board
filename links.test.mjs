@@ -30,10 +30,10 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import http from "node:http";
-import { load, save, LINKS_MAX } from "./rules.mjs";
+import { load, save, LINKS_MAX, linkObservedWork } from "./rules.mjs";
 import { closeAll } from "./store.mjs";
 import { runTool } from "./tools.mjs";
-import { createHandler, hostArtifact } from "./process.mjs";
+import { createHandler, findAgent, hostArtifact } from "./process.mjs";
 
 const made = [];
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-links-")); made.push(dir); return dir; };
@@ -42,12 +42,12 @@ const NOW = "2026-11-20T12:00:00.000Z";
 const WS = "ws-picode";
 const BOSS = "admin-1", HAND = "worker-1", OTHER = "worker-2";
 
-function seeded(controllers = []) {
+function seeded(controllers = [], settingsMoved = true) {
   const dir = tmp();
   const card = (id, column) => ({ id, title: `card ${id}`, body: "", source: null, labels: [], priority: "medium", column, assignee: null, blockedBy: [], updatedAt: NOW, history: [] });
   save(dir, {
     boards: { [WS]: { id: WS, name: "PiCode", workspace: WS, seq: 2, settings: { github_repo: "", controllers, wip_limit: 2, dispatch_template: "" }, cards: { "001": card("001", "doing"), "002": card("002", "done") } } },
-    settingsMoved: { at: NOW, from: "install", copied: [] },
+    ...(settingsMoved ? { settingsMoved: { at: NOW, from: "install", copied: [] } } : {}),
   });
   return dir;
 }
@@ -236,6 +236,25 @@ test("row: the person's Undo links again, and an artifact is read again first", 
   assert.equal(snap(dir), before);
 });
 
+test("the page can undo removing a non-ASCII Door R branch from the same card", async (t) => {
+  const dir = seeded([BOSS]);
+  const store = load(dir);
+  const board = store.boards[WS];
+  const ref = "feature/edição";
+  linkObservedWork(board, board.cards["001"], "branch", ref, "", { agent: "board", now: NOW });
+  save(dir, store);
+  const base = await serve(t, dir, async () => null);
+  const post = (path, card) => fetch(base + path, {
+    method: "POST", body: JSON.stringify({ board: WS, card, kind: "branch", ref, title: ref }),
+  });
+  assert.equal((await post("/unlink", "001")).status, 200);
+  assert.deepEqual(cardOf(dir).links, []);
+  assert.equal((await post("/link", "002")).status, 400);
+  assert.equal((await post("/link", "001")).status, 200);
+  assert.deepEqual(cardOf(dir).links.map(({ kind, ref, by }) => [kind, ref, by]),
+    [["branch", ref, "owner (page)"]]);
+});
+
 test("row: the process maps the host's answers about an artifact", async (t) => {
   const answers = { "ok-1": [200, { artifact: { id: "ok-1", title: "A report", archivedAt: null } }], "old-1": [200, { artifact: { id: "old-1", title: "Old", archivedAt: "2026-11-01T00:00:00Z" } }], "missing-1": [404, { error: "not found" }], "denied-1": [403, { error: "no" }], "broken-1": [500, { error: "boom" }] };
   const seen = [];
@@ -265,25 +284,30 @@ test("row: the process maps the host's answers about an artifact", async (t) => 
 });
 
 for (const { name, column = "ready", controllers = [BOSS], caller = BOSS, running = true, workspace = WS,
-  branch = "feat/current", foundRunning = true, linked = true, after = column } of [
+  branch = "feat/current", linked = true, after = column, labels = [], settingsMoved = true, prelinked = false } of [
   { name: "controller links a running agent", after: "doing" },
   { name: "no controller list", controllers: [], caller: HAND, column: "backlog", after: "doing" },
   { name: "outside agent may link", caller: HAND },
   { name: "stopped agent's branch is still linked", running: false },
-  { name: "agent in another workspace", workspace: "other", foundRunning: false, linked: false },
+  { name: "agent in another workspace", workspace: "other", linked: false },
   { name: "running agent without a branch", branch: "", linked: false, after: "doing" },
   { name: "stream read unavailable", workspace: null, linked: false, after: "doing" },
+  { name: "decision card", labels: ["decision"] },
+  { name: "settings migration pending", settingsMoved: false },
+  { name: "controller adopts an outsider’s links", prelinked: true, after: "doing" },
   ...["doing", "review", "blocked", "done"].map((column) => ({ name: column, column })),
 ]) {
   test(`agent link via the tool process: ${name}`, async (t) => {
-    const dir = seeded(controllers);
+    const dir = seeded(controllers, settingsMoved);
     const store = load(dir);
     store.boards[WS].cards["001"].column = column;
+    store.boards[WS].cards["001"].labels = labels;
     save(dir, store);
+    assert.equal(!!load(dir).settingsMoved, settingsMoved);
     const reads = [];
     const server = http.createServer(createHandler({
       dataDir: dir, secret: "", toolKey: "k",
-      agentFind: async () => ({ id: HAND, name: "Worker", running: foundRunning }),
+      agentFind: async (ref) => findAgent([{ id: HAND, name: "Worker", running: true, workspaceId: workspace ?? WS }], ref),
       streams: async (force) => {
         reads.push(force);
         return workspace ? [{ workspaceId: "other", agentId: HAND, branch: "wrong" },
@@ -294,6 +318,11 @@ for (const { name, column = "ready", controllers = [BOSS], caller = BOSS, runnin
     await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
     const base = `http://127.0.0.1:${server.address().port}`;
     const args = { card: "001", kind: "agent", ref: "Worker" };
+    if (prelinked) {
+      const result = await call(base, args, OTHER);
+      assert.equal(result.structuredContent.card.column, column);
+      assert.deepEqual(cardOf(dir).links.map((item) => item.by), [OTHER, OTHER]);
+    }
     for (let i = 0; i < 2; i++) {
       const result = await call(base, args, caller);
       assert.equal(result.isError, undefined, result.content[0].text);
@@ -303,7 +332,7 @@ for (const { name, column = "ready", controllers = [BOSS], caller = BOSS, runnin
     assert.deepEqual(card.links.map((link) => [link.kind, link.ref, link.by]),
       [["agent", HAND, caller], ...(linked ? [["branch", branch, caller]] : [])]);
     assert.equal(card.history.filter((h) => h.kind === "moved").length, column === after ? 0 : 1);
-    assert.equal(card.history.filter((h) => h.link === "branch").length, linked ? 1 : 0);
-    assert.deepEqual(reads, [true, true]);
+    assert.equal(card.history.filter((h) => h.link === "branch").length, linked ? (prelinked ? 2 : 1) : 0);
+    assert.deepEqual(reads, prelinked ? [true, true, true] : [true, true]);
   });
 }

@@ -290,10 +290,16 @@ export function linkObservedWork(board, card, kind, ref, title, who) {
   if (!ref) return false;
   const links = linksOf(card);
   const at = links.findIndex((link) => link.kind === kind && link.ref === ref);
-  if (at >= 0 && (who.agent !== "board" || trustedLinkAuthor(boardSettings(board).controllers, links[at].by))) return false;
+  if (at >= 0 && !adoptsWorkLink(board, links[at], who)) return false;
   if (at < 0 && links.length >= LINKS_MAX) return false;
   recordLink(card, links, at, { kind, ref, title: String(title || ref).slice(0, 200), by: who.agent, at: who.now });
   return true;
+}
+
+function adoptsWorkLink(board, existing, who) {
+  if (!existing || (existing.kind !== "agent" && existing.kind !== "branch")) return false;
+  const controllers = boardSettings(board).controllers;
+  return (who.person || trustedLinkAuthor(controllers, who.agent)) && !trustedLinkAuthor(controllers, existing.by);
 }
 
 function recordLink(card, links, at, link, existing) {
@@ -530,8 +536,11 @@ export const ops = {
       if (found?.ambiguous) throw new Error(`More than one agent is named ${args.ref}: ${found.ambiguous.join(", ")}. Link it by id.`);
       if (!found?.id) throw new Error(`There is no agent ${args.ref} the Board can read. Name it by id or by its exact name.`);
       ref = linkRef(kind, found.id);
-    } else if (args.remove && kind === "branch" && links.some((link) => link.kind === kind && link.ref === args.ref)) {
-      ref = args.ref; // Door R can supply Git names outside the manual input format.
+    } else if (kind === "branch" &&
+        (links.some((link) => link.kind === kind && link.ref === args.ref) ||
+         (!args.remove && who.person && card.history.some((entry) =>
+           entry.kind === "unlink" && entry.link === kind && entry.ref === args.ref)))) {
+      ref = args.ref; // Preserve exact Door R names when removing or restoring a known branch.
     } else ref = linkRef(kind, args.ref);
     const at = links.findIndex((l) => l.kind === kind && l.ref === ref);
     if (args.remove) {
@@ -561,7 +570,8 @@ export const ops = {
     if (at < 0 && links.length >= LINKS_MAX) throw new Error(`${card.id} already has ${LINKS_MAX} links. Remove one first.`);
     // A merge reads by its short commit, as git prints it.
     const link = { kind, ref, title: title || (kind === "merge" ? ref.slice(0, 12) : ref), by: agent, at: now };
-    recordLink(card, links, at, link, links[at]);
+    const existing = links[at];
+    recordLink(card, links, at, link, adoptsWorkLink(board, existing, who) ? undefined : existing);
     return card;
   },
 
