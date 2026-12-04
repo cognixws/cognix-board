@@ -225,3 +225,37 @@ process log shows the store path and that no providers are configured yet.
 1. GitHub Issues provider in `process.mjs` (poll, upsert by external id).
 2. Column dispatch rule (ready → template agent) with owner approval.
 3. Linear provider on the same sync skeleton. Jira only on concrete demand.
+
+## Work item references (0.20.0)
+
+Door R supplies optional `ref` and `creator` on agent starts and work
+streams. The event cursor uses `wait=25` after initialization. The shared
+stream snapshot also lets the background process catch up when the
+cursor skips history, a branch appears after the start, or a host did
+not send a start event. A stream may still identify an agent that has
+since stopped. Snapshots still link stopped agents and their branches.
+The first observed start is recorded in activity even if the card stays in
+its current column, so later snapshots respect a release or move. Auto-links
+are attributed to the Board. As with
+existing observed starts, promotion does not claim a lease.
+
+| Input | Conditions | Effect |
+|---|---|---|
+| Start or snapshot | Exact card ID in the agent's workspace. Creator is a controller, omitted for a person-created agent, or the board has no controllers | Add the agent and any branch once. Move Backlog or Ready to Doing on a start event or the first running snapshot |
+| Start or snapshot | Same match, with a decision card or a card in Doing, Review, Blocked or Done | Add the links and keep the column |
+| Start or snapshot | Matching card but no branch | Link the agent alone and apply the same column rule |
+| Start or snapshot | Missing or unmatched ref, another workspace, no agent ID, or an outside creator | No ref-based link or move. The existing Unlinked work rules still apply |
+| Start or snapshot | An existing matching link has an outside author | Adopt it as a Board link and record the change in activity |
+| Start or snapshot | Card at the link cap with no matching links | Keep its links and column until there is room |
+| Start | Card at the link cap already follows the trusted branch | Apply existing branch-follower promotion |
+| Snapshot | Agent stopped or its start is already in this card's activity | Reconcile links and keep the column |
+| Snapshot | Settings migration pending | Wait for the board's controller settings |
+| Agent link tool | Matching stream in the card's workspace | Also link its branch when present, with the caller's usual link authority |
+| Agent link tool | No matching branch or snapshot unavailable | Link the agent alone |
+| Agent link tool | Trusted caller links work previously linked by an outside author | Adopt the agent and any matching branch under the caller's name |
+| Agent link tool | Caller passes controller rule, settings have migrated, agent is running in the card's workspace, card is eligible | Move to Doing. A same-workspace agent lookup supplies running status if the stream does not |
+| Agent link tool | Caller outside the controller list, settings migration pending, agent stopped or in another workspace, or card ineligible | Record the links and keep the column |
+
+The existing 50-link cap applies. `work.test.mjs` covers both ref sources
+and cursor behavior. `links.test.mjs` covers the HTTP tool path with a
+temporary Board database.

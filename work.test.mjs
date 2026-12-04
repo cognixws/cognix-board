@@ -22,9 +22,11 @@ import assert from "node:assert/strict";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { load, save } from "./rules.mjs";
+import { load, save, LINKS_MAX, ops } from "./rules.mjs";
 import { closeAll } from "./store.mjs";
-import { applyWork, workTick, readCursor, writeCursor } from "./work.mjs";
+import { applyWork, reconcileWorkRefs, workTick, readCursor, writeCursor } from "./work.mjs";
+
+import { unlinkedWork } from "./intake.mjs";
 
 const made = [];
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-work-")); made.push(dir); return dir; };
@@ -142,7 +144,7 @@ test("workTick: events are applied and the cursor advances; a reset only replace
   const asked = [];
   const r = await workTick(dir, async (p) => { asked.push(p); return { events: [landedEv()], cursor: 44 }; }, () => NOW);
   assert.deepEqual(r, { events: 1, changed: 1 });
-  assert.deepEqual(asked, ["/api/ext/v1/work?since=40"]);
+  assert.deepEqual(asked, ["/api/ext/v1/work?since=40&wait=25"]);
   assert.equal(readCursor(dir), 44);
   assert.equal(cardOf(dir).column, "done");
   const dir2 = seeded({ "001": {} });
@@ -233,4 +235,150 @@ test("hosts without streams still deliver single-branch merges and defer multi-b
   assert.equal(cardOf(dir, "001").column, "done");
   assert.equal(cardOf(dir, "002").column, "doing");
   assert.equal(readCursor(dir), 2);
+});
+
+const refCases = [
+  { name: "controller starts work on Backlog", column: "backlog", links: 2, after: "doing" },
+  { name: "controller starts work on Ready", column: "ready", links: 2, after: "doing" },
+  { name: "controller's agent has no branch", event: { branch: "" }, links: 1, after: "doing" },
+  { name: "person-created agent", event: { creator: undefined }, links: 2, after: "doing" },
+  { name: "board has no controllers", controllers: [], event: { creator: "worker" }, links: 2, after: "doing" },
+  { name: "creator is outside the controller list", event: { creator: "worker" }, links: 0, unlinked: true },
+  { name: "controller rule checks creator rather than the child", controllers: ["worker-1"], links: 0, unlinked: true },
+  { name: "agent has no ref", event: { ref: undefined }, links: 0, unlinked: true },
+  { name: "ref names an unknown card", event: { ref: "002" }, links: 0, unlinked: true },
+  { name: "ref names a card on another board", event: { workspaceId: "ws-missing" }, links: 0, unlinked: true },
+  { name: "branch-only stream cannot link itself", event: { agentId: undefined }, links: 0, unlinked: true },
+  ...["doing", "review", "blocked", "done"].map((column) => ({ name: column, column, links: 2 })),
+  { name: "decision card", labels: ["decision"], links: 2 },
+];
+
+for (const source of ["event", "snapshot"]) {
+  for (const { name, column = "ready", labels = [], controllers = ["lead"], event, links, after = column, unlinked } of refCases) {
+    test(`ref ${source}: ${name}`, () => {
+      const dir = seeded({ "001": { column, labels, links: [] } }, { controllers });
+      const store = load(dir);
+      // This other workspace has an identical card id and independent settings.
+      store.boards["ws-other"].cards["001"].links = [];
+      const row = agentEv("agent.started", { creator: "lead", ref: "001", running: true, ...event });
+      const apply = () => source === "event" ? applyWork(store, row, NOW) : reconcileWorkRefs(store, [row], NOW);
+      const card = store.boards[WS].cards["001"];
+      assert.equal(!!apply(), links > 0);
+      assert.equal(card.column, after);
+      assert.deepEqual(card.links.map(({ kind, ref, by }) => [kind, ref, by]),
+        [["agent", row.agentId, "board"], ["branch", row.branch, "board"]].slice(0, links));
+      assert.deepEqual(store.boards["ws-other"].cards["001"].links, []);
+      if (unlinked !== undefined) assert.equal(unlinkedWork(store, [row], row.workspaceId).length > 0, unlinked);
+      const before = JSON.stringify(card);
+      assert.equal(!!apply(), false);
+      assert.equal(JSON.stringify(card), before);
+    });
+  }
+}
+
+test("snapshot waits for settings migration before checking controller authority", () => {
+  const dir = seeded({ "001": { column: "ready", links: [] } }, { moved: false });
+  const store = load(dir);
+  assert.equal(reconcileWorkRefs(store, [agentEv("agent.started", { ref: "001" })], NOW), false);
+  assert.deepEqual(store.boards[WS].cards["001"].links, []);
+});
+
+test("workTick saves a ref start and links a branch discovered later by the snapshot", async () => {
+  const dir = seeded({ "001": { column: "backlog", links: [] } }, { controllers: ["lead"] });
+  writeCursor(dir, 1);
+  const row = agentEv("agent.started", { creator: "lead", agentName: "Worker", ref: "001", branch: "" });
+  assert.deepEqual(await workTick(dir, async () => ({ events: [row], cursor: 2 }), () => NOW), { events: 1, changed: 1 });
+  assert.equal(readCursor(dir), 2);
+  assert.equal(cardOf(dir).column, "doing");
+  assert.equal(cardOf(dir).links[0].title, "Worker");
+  const store = load(dir);
+  assert.equal(reconcileWorkRefs(store, [{ ...row, running: true, branch: "feature/edição" }], NOW), true);
+  save(dir, store);
+  assert.deepEqual(cardOf(dir).links.map((link) => link.ref), [row.agentId, "feature/edição"]);
+  assert.deepEqual(unlinkedWork(load(dir), [{ ...row, branch: "feature/edição" }], WS), []);
+  ops.link(store, { card: "001", kind: "branch", ref: "feature/edição", remove: true },
+    { agent: "lead", workspace: WS, now: NOW });
+  assert.deepEqual(store.boards[WS].cards["001"].links.map((link) => link.ref), [row.agentId]);
+});
+
+for (const source of ["event", "snapshot"]) {
+  for (const column of ["ready", "review"]) {
+    test(`ref ${source} adopts untrusted links on ${column} and records their adoption`, () => {
+      const dir = seeded({ "001": { column, links: [L("agent", "worker-1", "outsider"), L("branch", "feat", "outsider")] } },
+        { controllers: ["lead"] });
+      const store = load(dir);
+      const row = agentEv("agent.started", { creator: "lead", ref: "001", running: true });
+      assert.equal(source === "event" ? applyWork(store, row, NOW) : reconcileWorkRefs(store, [row], NOW),
+        source === "event" ? 1 : true);
+      const card = store.boards[WS].cards["001"];
+      assert.equal(card.column, column === "ready" ? "doing" : "review");
+      assert.deepEqual(card.links.map((link) => link.by), ["board", "board"]);
+      assert.deepEqual(card.history.filter((entry) => entry.kind === "link").map(({ link, ref, by }) => [link, ref, by]),
+        [["agent", "worker-1", "board"], ["branch", "feat", "board"]]);
+    });
+  }
+}
+
+test("a full card preserves its links and waits for room before auto-linking", () => {
+  const links = Array.from({ length: LINKS_MAX }, (_, i) => L("branch", `old/${i}`));
+  const store = load(seeded({ "001": { column: "ready", links } }));
+  const row = agentEv("agent.started", { ref: "001", running: true });
+  assert.equal(applyWork(store, row, NOW), 0);
+  assert.equal(reconcileWorkRefs(store, [row], NOW), false);
+  const card = store.boards[WS].cards["001"];
+  assert.deepEqual(card.links, links);
+  assert.equal(card.column, "ready");
+  assert.deepEqual(card.history, []);
+});
+
+test("a full card still follows its trusted branch when the start has a matching ref", () => {
+  const links = Array.from({ length: LINKS_MAX - 1 }, (_, i) => L("branch", `old/${i}`)).concat(L("branch", "feat"));
+  for (const ref of [undefined, "001"]) {
+    const dir = seeded({ "001": { column: "ready", links } });
+    assert.equal(apply(dir, agentEv("agent.started", { ref })), 1);
+    assert.equal(cardOf(dir).column, "doing");
+    assert.deepEqual(cardOf(dir).links, links);
+    assert.equal(cardOf(dir).history.length, 1);
+  }
+});
+
+for (const { column, to, running, unlink } of [
+  { column: "ready", to: "ready", running: true },
+  { column: "ready", to: "ready", running: false },
+  { column: "ready", to: "backlog", running: true, unlink: true },
+  { column: "doing", to: "ready", running: true },
+]) {
+  test(`snapshot respects a person's move from ${column} back to ${to} (running=${running}, unlink=${!!unlink})`, () => {
+    const dir = seeded({ "001": { column, links: [] } });
+    const store = load(dir);
+    const row = agentEv("agent.started", { ref: "001", running: true });
+    assert.equal(reconcileWorkRefs(store, [row], NOW), true);
+    const who = { agent: "owner (page)", person: true, workspace: WS, now: NOW };
+    const card = store.boards[WS].cards["001"];
+    assert.equal(card.column, "doing");
+    if (to === "ready") ops.release(store, { card: "001" }, who);
+    else ops.move(store, { card: "001", to }, who);
+    if (unlink) ops.link(store, { card: "001", kind: "agent", ref: row.agentId, remove: true }, who);
+    save(dir, store);
+
+    for (let poll = 0; poll < 2; poll++) {
+      const reloaded = load(dir);
+      assert.equal(reconcileWorkRefs(reloaded, [{ ...row, running }], NOW), !!unlink && poll === 0);
+      save(dir, reloaded);
+      assert.equal(cardOf(dir).column, to);
+      assert.equal(cardOf(dir).history.filter((entry) => entry.reason === "agent started").length, 1);
+    }
+  });
+}
+
+test("a stopped agent is linked by the snapshot without promoting the card", () => {
+  const store = load(seeded({ "001": { column: "ready", links: [] } }));
+  const row = agentEv("agent.started", { ref: "001", running: false });
+  assert.equal(reconcileWorkRefs(store, [row], NOW), true);
+  const card = store.boards[WS].cards["001"];
+  assert.equal(card.column, "ready");
+  assert.deepEqual(card.links.map((link) => link.ref), [row.agentId, row.branch]);
+  assert.equal(reconcileWorkRefs(store, [row], NOW), false);
+  assert.equal(reconcileWorkRefs(store, [{ ...row, running: true }], NOW), true);
+  assert.equal(card.column, "doing");
 });

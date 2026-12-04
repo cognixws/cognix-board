@@ -4,7 +4,7 @@
 // and the call the host wrote, and answers the picode-tools/1 result plus
 // whether the store changed.
 import { unlinkedWork } from "./intake.mjs";
-import { ops, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS, stepsOf } from "./rules.mjs";
+import { ops, summary, mayControl, controlNote, boardOf, boardSettings, CONTROL_TOOLS, stepsOf, linkObservedWork, promoteStarted, trustedLinks } from "./rules.mjs";
 
 const fail = (text) => ({ content: [{ type: "text", text }], isError: true });
 const ok = (text, structuredContent) => ({ content: [{ type: "text", text }], structuredContent });
@@ -114,6 +114,15 @@ export function runTool(store, req, now = new Date().toISOString(), found = null
     },
     link() {
       const card = ops.link(store, args, who, found);
+      if (args.kind === "agent" && !args.remove) {
+        const row = streams.find((stream) => stream.workspaceId === here.workspace && stream.agentId === found.id);
+        linkObservedWork(here, card, "branch", row?.branch, "", who);
+        const running = row?.running ?? (here.workspace && found.workspaceId === here.workspace && found.running);
+        if (store.settingsMoved && !outside && running === true &&
+            trustedLinks(here, card).some((link) => link.kind === "agent" && link.ref === found.id)) {
+          promoteStarted(card, found.id, now);
+        }
+      }
       const n = card.links?.length ?? 0;
       return [ok(args.remove ? `Removed the link from ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.` : `Linked to ${card.id}; it has ${n} ${n === 1 ? "link" : "links"}.`, { card: summary(card) })];
     },
