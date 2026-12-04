@@ -284,6 +284,34 @@ export function linkRef(kind, ref) {
 }
 export const linksOf = (card) => (Array.isArray(card?.links) ? card.links : []);
 
+// Door R supplies Git branch names directly, including names the manual
+// branch input does not accept. Repeated observations keep one link.
+export function linkObservedWork(board, card, kind, ref, title, who) {
+  if (!ref) return false;
+  const links = linksOf(card);
+  const at = links.findIndex((link) => link.kind === kind && link.ref === ref);
+  if (at >= 0 && (who.agent !== "board" || trustedLinkAuthor(boardSettings(board).controllers, links[at].by))) return false;
+  if (at < 0 && links.length >= LINKS_MAX) return false;
+  recordLink(card, links, at, { kind, ref, title: String(title || ref).slice(0, 200), by: who.agent, at: who.now });
+  return true;
+}
+
+function recordLink(card, links, at, link, existing) {
+  if (at >= 0) links[at] = existing ? { ...existing, title: link.title } : link;
+  else links.push(link);
+  card.links = links;
+  card.updatedAt = link.at;
+  card.history.push({ at: link.at, by: link.by, kind: "link", event: `linked ${link.kind}: ${link.title}`, link: link.kind, ref: link.ref });
+}
+
+export function promoteStarted(card, agent, now) {
+  if ((card.column !== "backlog" && card.column !== "ready") || isDecision(card)) return false;
+  card.column = "doing";
+  card.updatedAt = now;
+  card.history.push({ at: now, by: "board", kind: "moved", event: "moved to doing: the agent started", to: "doing", reason: "agent started", observed: true, agent });
+  return true;
+}
+
 // A card's checklist (0.12.0, plan board-cards C2, owner D4 a): steps the
 // agent sets and ticks, "3/5" on the card's face. Held to the board's
 // controllers like move (the agent that holds a card claimed it, so it is
@@ -322,10 +350,11 @@ export const MERGE_WATCH = ["doing", "review", "blocked"];
 // Doing and Blocked only one a controller (or the person, or the Board)
 // put there, so an outside agent's link never closes a card a controller
 // would move.
+const trustedLinkAuthor = (controllers, by) => mayControl(controllers, by) || by === "owner (page)" || by === "board";
+
 export function trustedLinks(board, card) {
   const controllers = boardSettings(board).controllers;
-  const trusted = (l) => card.column === "review" || !controllers.length || controllers.includes(l.by) || l.by === "owner (page)" || l.by === "board";
-  return linksOf(card).filter(trusted);
+  return linksOf(card).filter((link) => card.column === "review" || trustedLinkAuthor(controllers, link.by));
 }
 
 export function mergeQuestion(board, card) {
@@ -495,13 +524,15 @@ export const ops = {
     const kind = String(args.kind ?? "");
     // An agent is named by id or by name; the process resolved it, and the
     // link keeps the id.
+    const links = linksOf(card);
     let ref;
     if (kind === "agent" && !args.remove) {
       if (found?.ambiguous) throw new Error(`More than one agent is named ${args.ref}: ${found.ambiguous.join(", ")}. Link it by id.`);
       if (!found?.id) throw new Error(`There is no agent ${args.ref} the Board can read. Name it by id or by its exact name.`);
       ref = linkRef(kind, found.id);
+    } else if (args.remove && kind === "branch" && links.some((link) => link.kind === kind && link.ref === args.ref)) {
+      ref = args.ref; // Door R can supply Git names outside the manual input format.
     } else ref = linkRef(kind, args.ref);
-    const links = linksOf(card);
     const at = links.findIndex((l) => l.kind === kind && l.ref === ref);
     if (args.remove) {
       if (at < 0) throw new Error(`${card.id} has no such link.`);
@@ -530,11 +561,7 @@ export const ops = {
     if (at < 0 && links.length >= LINKS_MAX) throw new Error(`${card.id} already has ${LINKS_MAX} links. Remove one first.`);
     // A merge reads by its short commit, as git prints it.
     const link = { kind, ref, title: title || (kind === "merge" ? ref.slice(0, 12) : ref), by: agent, at: now };
-    if (at >= 0) links[at] = { ...links[at], title: link.title };
-    else links.push(link);
-    card.links = links;
-    card.updatedAt = now;
-    card.history.push({ at: now, by: agent, kind: "link", event: `linked ${kind}: ${link.title}`, link: kind, ref });
+    recordLink(card, links, at, link, links[at]);
     return card;
   },
 

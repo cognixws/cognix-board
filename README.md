@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.19.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.20.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -64,6 +64,18 @@ never as an instruction. A card in Doing, Review or Blocked that is linked
 to a branch (or to an agent, whose own branch is then watched) moves to
 Done by itself when COGNIX[WS] sees that branch merged, and the card shows
 the linked agent's live state: working, answered, needs you or stopped.
+
+On hosts that expose the agent's work item reference, pass the card's exact
+ID as `ref` when creating an agent in that workspace. The Board links the
+agent and its branch when a controller or the person created the agent, or
+when the board has no controller list. Backlog and Ready cards move to
+Doing. Decision cards and cards in other columns keep their stage. The
+work-stream snapshot catches up if the Board missed the start. A branch
+without a matching card can still show up in **Unlinked work**.
+
+`board link` with `kind: agent` also looks up the agent's branch in the
+card's workspace. A controller who links an agent that is already running
+moves an eligible card to Doing.
 
 ## Permissions and why
 

@@ -263,3 +263,47 @@ test("row: the process maps the host's answers about an artifact", async (t) => 
   process.env.PICODE_URL = `http://127.0.0.1:${port}`;
   await assert.rejects(hostArtifact("ok-1"), /could not be asked/);
 });
+
+for (const { name, column = "ready", controllers = [BOSS], caller = BOSS, running = true, workspace = WS,
+  branch = "feat/current", foundRunning = true, linked = true, after = column } of [
+  { name: "controller links a running agent", after: "doing" },
+  { name: "no controller list", controllers: [], caller: HAND, column: "backlog", after: "doing" },
+  { name: "outside agent may link", caller: HAND },
+  { name: "stopped agent's branch is still linked", running: false },
+  { name: "agent in another workspace", workspace: "other", foundRunning: false, linked: false },
+  { name: "running agent without a branch", branch: "", linked: false, after: "doing" },
+  { name: "stream read unavailable", workspace: null, linked: false, after: "doing" },
+  ...["doing", "review", "blocked", "done"].map((column) => ({ name: column, column })),
+]) {
+  test(`agent link via the tool process: ${name}`, async (t) => {
+    const dir = seeded(controllers);
+    const store = load(dir);
+    store.boards[WS].cards["001"].column = column;
+    save(dir, store);
+    const reads = [];
+    const server = http.createServer(createHandler({
+      dataDir: dir, secret: "", toolKey: "k",
+      agentFind: async () => ({ id: HAND, name: "Worker", running: foundRunning }),
+      streams: async (force) => {
+        reads.push(force);
+        return workspace ? [{ workspaceId: "other", agentId: HAND, branch: "wrong" },
+          { workspaceId: workspace, agentId: HAND, branch, running }] : null;
+      },
+    }));
+    t.after(() => server.close());
+    await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const args = { card: "001", kind: "agent", ref: "Worker" };
+    for (let i = 0; i < 2; i++) {
+      const result = await call(base, args, caller);
+      assert.equal(result.isError, undefined, result.content[0].text);
+      assert.equal(result.structuredContent.card.column, after);
+    }
+    const card = cardOf(dir);
+    assert.deepEqual(card.links.map((link) => [link.kind, link.ref, link.by]),
+      [["agent", HAND, caller], ...(linked ? [["branch", branch, caller]] : [])]);
+    assert.equal(card.history.filter((h) => h.kind === "moved").length, column === after ? 0 : 1);
+    assert.equal(card.history.filter((h) => h.link === "branch").length, linked ? 1 : 0);
+    assert.deepEqual(reads, [true, true]);
+  });
+}

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.20.0 (apiVersion 29)
+
+- Link agents and branches to cards from their work item references when
+  the creator passes the board’s controller rule. Start events and stream
+  snapshots move eligible cards to Doing.
+- When an agent is linked with `board link`, also link its workspace branch
+  and move eligible cards to Doing when the agent is already running.
+
 ## 0.19.0 (apiVersion 29)
 
 - Show live branches with no open card in **Unlinked work**. Track one as a

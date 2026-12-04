@@ -1,10 +1,10 @@
 // The work door (apiVersion 28, ADR-0230 amendment of 2026-12-01, door R):
 // the Board follows the work by what COGNIX[WS] says happened, not only by
-// asking once a minute. GET /api/ext/v1/work?since=<cursor> answers, for the
+// asking once a minute. GET /api/ext/v1/work?since=<cursor>&wait=25 answers, for the
 // workspaces the Board is on in:
 //
 //   merge.landed    {workspaceIds, branch, tip, revision, method}
-//   agent.started   {agentId, workspaceId, branch, tip}
+//   agent.started   {agentId, workspaceId, branch, tip, agentName, creator, ref}
 //   agent.answered  {agentId, workspaceId, branch, tip}   (its turn ended)
 //
 // What each does to a card. A card "follows" a branch when its last
@@ -14,6 +14,7 @@
 //   event            card follows       column            outcome
 //   merge.landed     all linked branches  Ready, Doing, Review, Blocked  Done, "merge <revision>", by Board, the merge linked
 //   merge.landed     the branch         other columns     nothing
+//   agent.started    authorized ref     any              link the agent and branch, then consider it a follower
 //   agent.started    the agent/branch   Backlog, Ready (not a decision card)  Doing (observed; the Doing limit is for claims, not for work that began)
 //   agent.started    the agent/branch   other             nothing (a card in Review or Blocked is the person's to move)
 //   agent.answered   the agent/branch   any but Done      a note "answered", once per agent and tip (an agent with no tip: once, ever)
@@ -22,10 +23,10 @@
 //
 // The cursor is kept in the data folder. The first read only takes the
 // cursor (no history is replayed), and a reset does the same: what was
-// missed in between is found by the minute's read (mergeTick), which stays.
+// missed in between can be recovered from streams and the ancestry poll.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { load, save, trustedLinks, isDecision } from "./rules.mjs";
+import { load, save, trustedLinks, boardSettings, mayControl, linkObservedWork, promoteStarted } from "./rules.mjs";
 import { applyLandedBranch, mergeBranches } from "./intake.mjs";
 
 const NOTE_MAX = 300;
@@ -56,6 +57,31 @@ function followers(store, ev) {
   return out;
 }
 
+// Start events and stream snapshots use the same workspace and creator check.
+function applyWorkRef(store, row, now) {
+  const board = store.boards?.[row.workspaceId];
+  if (!board || board.workspace !== row.workspaceId || !row.agentId || !row.ref ||
+      !Object.hasOwn(board.cards ?? {}, row.ref)) return null;
+  if (row.creator != null && !mayControl(boardSettings(board).controllers, row.creator)) return null;
+
+  const card = board.cards[row.ref];
+  const who = { agent: "board", now };
+  const agent = linkObservedWork(board, card, "agent", row.agentId, row.agentName, who);
+  const branch = linkObservedWork(board, card, "branch", row.branch, "", who);
+  const moved = trustedLinks(board, card).some((link) => link.kind === "agent" && link.ref === row.agentId) &&
+    promoteStarted(card, row.agentId, now);
+  return { card, changed: agent || branch || moved };
+}
+
+export function reconcileWorkRefs(store, streams, now) {
+  if (!store.settingsMoved) return false;
+  let changed = false;
+  for (const row of streams) {
+    if (applyWorkRef(store, row, now)?.changed) changed = true;
+  }
+  return changed;
+}
+
 // Applies one event to the store; returns how many cards changed.
 export function applyWork(store, ev, now, streams = []) {
   let changed = 0;
@@ -71,12 +97,10 @@ export function applyWork(store, ev, now, streams = []) {
       }
     }
   } else if (ev.type === "agent.started") {
+    const observed = applyWorkRef(store, ev, now);
+    if (observed?.changed) changed++;
     for (const { card } of followers(store, ev)) {
-      if ((card.column !== "backlog" && card.column !== "ready") || isDecision(card)) continue;
-      card.column = "doing";
-      card.updatedAt = now;
-      card.history.push({ at: now, by: "board", kind: "moved", event: "moved to doing: the agent started", to: "doing", reason: "agent started", observed: true, agent: ev.agentId });
-      changed++;
+      if (card !== observed?.card && promoteStarted(card, ev.agentId, now)) changed++;
     }
   } else if (ev.type === "agent.answered") {
     for (const { card } of followers(store, ev)) {
@@ -115,7 +139,7 @@ async function pass(dir, call, now, readStreams) {
     if (Number.isSafeInteger(first?.cursor)) writeCursor(dir, first.cursor);
     return { events: 0, changed: 0 };
   }
-  const out = await call(`/api/ext/v1/work?since=${cursor}`);
+  const out = await call(`/api/ext/v1/work?since=${cursor}&wait=25`);
   if (!Number.isSafeInteger(out?.cursor)) return { events: 0, changed: 0 };
   const events = out.reset ? [] : (out.events ?? []);
   let changed = 0;

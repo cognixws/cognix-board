@@ -17,7 +17,7 @@ import {
 import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, moveSettings, saveSettings, placeRepo, COLUMNS, mergeQuestion, applyMerge, dropMergeWatch, landCard } from "./rules.mjs";
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
 import { createStreamReader, intakeAction, mergeBranches, pruneIgnored, unlinkedWork } from "./intake.mjs";
-import { workTick } from "./work.mjs";
+import { reconcileWorkRefs, workTick } from "./work.mjs";
 import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
@@ -218,10 +218,10 @@ export async function hostAgentFind(ref) {
 export function findAgent(list, ref) {
   const want = String(ref ?? "").trim();
   const byId = list.find((a) => a.id === want);
-  if (byId) return { id: byId.id, name: byId.name || byId.id };
+  if (byId) return { id: byId.id, name: byId.name || byId.id, running: byId.running };
   const hits = list.filter((a) => want && String(a.name ?? "").trim() === want);
   if (hits.length > 1) return { ambiguous: hits.map((a) => `${a.name} (${a.id})`) };
-  return hits[0] ? { id: hits[0].id, name: hits[0].name } : null;
+  return hits[0] ? { id: hits[0].id, name: hits[0].name, running: hits[0].running } : null;
 }
 
 // Whether a branch landed (merge:read): the host's answer, or null when it
@@ -478,7 +478,7 @@ function route(dirs) {
         const wantAgent = agentToRead(call);
         const agent = wantAgent ? await dirs.agentFind(wantAgent).catch(() => ({ unknown: true })) : null;
         if (agent?.unknown) { json(res, 200, { content: [{ type: "text", text: `The Board could not check agent ${wantAgent} with COGNIX[WS] just now, so nothing was linked. Try again in a moment.` }], isError: true }); return; }
-        const streams = call.tool === "list" ? await dirs.streams() : [];
+        const streams = agent?.id ? await dirs.streams(true) : call.tool === "list" ? await dirs.streams() : [];
         const store = load(dirs.dataDir);
         const { result, write } = runTool(store, call, undefined, found ?? agent, streams ?? []);
         if (write) save(dirs.dataDir, store);
@@ -768,7 +768,8 @@ if (isMain || !process.argv[1]) {
       if (streams) {
         for (const ws of on) pruned = pruneIgnored(store.boards[ws.id], streams) || pruned;
       }
-      if (pruned) save(dataDir, store);
+      const linked = streams && reconcileWorkRefs(store, streams, new Date().toISOString());
+      if (pruned || linked) save(dataDir, store);
       const unlinked = on.reduce((sum, ws) => sum + unlinkedWork(store, fresh, ws.id).length, 0);
       await badgeTick(dataDir, hostCall, on.map((w) => w.id), Date.now(), unlinked);
       lastBadgeError = "";
