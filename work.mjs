@@ -131,15 +131,15 @@ export function applyWork(store, ev, now, streams = []) {
 // Host API call (path) -> body; it throws when the host cannot answer, and
 // then the cursor stays where it was.
 let running = false;
-export async function workTick(dir, call, now = () => new Date().toISOString(), readStreams = async () => []) {
+export async function workTick(dir, call, now = () => new Date().toISOString(), readStreams = async () => [], onStarts = async () => {}) {
   // One pass at a time: a slow read must not overlap the next tick and apply
   // the same events twice.
   if (running) return { events: 0, changed: 0 };
   running = true;
-  try { return await pass(dir, call, now, readStreams); } finally { running = false; }
+  try { return await pass(dir, call, now, readStreams, onStarts); } finally { running = false; }
 }
 
-async function pass(dir, call, now, readStreams) {
+async function pass(dir, call, now, readStreams, onStarts) {
   const cursor = readCursor(dir);
   // Settings not moved yet (mergeTick's rule): nothing is applied, so nothing
   // is read; the cursor stays and the events wait.
@@ -160,6 +160,8 @@ async function pass(dir, call, now, readStreams) {
     const store = load(dir);
     for (const ev of events) changed += applyWork(store, ev, now(), streams ?? null);
     if (changed) save(dir, store);
+    const starts = events.filter((event) => event.type === "agent.started");
+    if (starts.length) await onStarts(starts, store);
   }
   if (out.cursor !== cursor) writeCursor(dir, out.cursor);
   return { events: events.length, changed };

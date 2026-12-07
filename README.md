@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.20.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.21.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -73,6 +73,12 @@ Doing. Decision cards and cards in other columns keep their stage. The
 work-stream snapshot catches up if the Board missed the start. A branch
 without a matching card can still show up in **Unlinked work**.
 
+When a board names controllers, the Board also messages the controller
+who started an agent on an unlinked live branch with a missing or unknown
+card ref. It skips starts by the person and by other agents. The Board
+sends at most one message per workspace branch, with attempts throttled
+to one every 30 seconds across the installation.
+
 `board link` with `kind: agent` also looks up the agent's branch in the
 card's workspace. A controller who links an agent that is already running
 moves an eligible card to Doing.
@@ -87,6 +93,7 @@ moves an eligible card to Doing.
 | `workspaces:read` | Give each workspace its board and name it |
 | `agents:read` | Show a card's agent, or the agent a card is linked to, by name, CLI and state; resolve an agent link by id or name |
 | `artifacts:read` | Check an artifact exists before a card links it, and keep its title |
+| `messages:send` | Tell a controller about an unlinked branch using the Board’s extension identity |
 | `merge:read` | See whether a card's branch merged, to move it to Done |
 
 The GitHub token you set is stored encrypted by COGNIX[WS] and never shown

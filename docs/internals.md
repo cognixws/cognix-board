@@ -259,3 +259,43 @@ existing observed starts, promotion does not claim a lease.
 The existing 50-link cap applies. `work.test.mjs` covers both ref sources
 and cursor behavior. `links.test.mjs` covers the HTTP tool path with a
 temporary Board database.
+
+## Unlinked branch nudges (0.21.0)
+
+The background process records eligible Door R starts before advancing
+the event cursor. It checks current streams after ref reconciliation before sending.
+A deferred start can still qualify after the agent stops if its unmerged
+worktree remains and the current stream still identifies the agent.
+Branch-only rows, including worktrees left by archived agents, have no
+current creator. Even a matching branch and tip can belong to a
+replacement worktree. Eligible running snapshots also record starts so
+a short-lived worker can wait out the throttle. The Board sends to the
+current creator's agent ID using `POST /api/ext/v1/messages` and the
+`messages:send` permission (ADR-0230 item 4). The host attributes the
+message to Board and can queue it for a stopped CLI recipient.
+
+| Observation | Ref in this board | Creator | Board controllers | Nudge |
+|---|---|---|---|---|
+| Agent start or running stream | Missing or unknown | Listed controller | Configured | Yes, if the branch is unlinked and eligible |
+| Agent start or running stream | Matches a card | Listed controller | Configured | No |
+| Agent start or running stream | Any | Outside the list | Configured | No |
+| Agent start or running stream | Any | Person (creator omitted) | Configured | No |
+| Agent start or running stream | Any | Any | Empty | No |
+| Stopped stream with a recorded eligible start and an unmerged worktree | Missing or unknown | Listed controller | Configured | Yes, if the branch is still unlinked and eligible |
+| Other event, branch-only row or stopped stream without eligible work | Any | Any | Any | No |
+
+The branch must have an agent. Branches linked to an open card and
+ignored tips are skipped. A start or running agent counts as live even
+when the host marks its clean worktree tip as merged because it equals
+or is behind the base. An integrated branch already followed by a Done
+card is skipped. The workspace must have a board with migrated settings.
+
+The SQLite reservation permits one accepted or ambiguous send per
+workspace and branch name across commits, agent restarts and Board process restarts. It also
+limits the installation to one attempt every 30 seconds. The reservation
+precedes the POST. An interrupted request could already have been accepted
+by the host, so the reservation is retained on ambiguous failures. An
+explicit queue-full response (HTTP 429) permits a retry after the same
+30-second interval because the host rejected the message before storing it.
+Fresh candidates go first and retries are ordered by oldest attempt.
+The decision table and persistence checks run in `work.test.mjs`.

@@ -35,5 +35,9 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.20.0");
+});
+
+test("unlinked work nudges use the extension message permission", () => {
+  assert.equal(m.version, "0.21.0");
+  assert.ok(m.permissions.includes("messages:send"));
 });

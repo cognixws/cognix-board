@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.21.0 (apiVersion 29)
+
+- Message the controller who started live work on an unlinked branch
+  when its card ref is missing or unmatched. Nudges use the Board's
+  extension identity and are rate-limited to one attempt per 30 seconds
+  across the installation, with at most one message per workspace branch.
+
 ## 0.20.0 (apiVersion 29)
 
 - Link agents and branches to cards from their work item references when

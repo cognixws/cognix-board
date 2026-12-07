@@ -26,7 +26,8 @@ import { load, save, LINKS_MAX, ops } from "./rules.mjs";
 import { closeAll } from "./store.mjs";
 import { applyWork, reconcileWorkRefs, workTick, readCursor, writeCursor } from "./work.mjs";
 
-import { unlinkedWork } from "./intake.mjs";
+import { pruneIgnored, unlinkedWork } from "./intake.mjs";
+import { nudgeUnlinked, rememberNudgeStarts } from "./nudge.mjs";
 
 const made = [];
 const tmp = () => { const dir = mkdtempSync(join(tmpdir(), "board-work-")); made.push(dir); return dir; };
@@ -381,4 +382,208 @@ test("a stopped agent is linked by the snapshot without promoting the card", () 
   assert.equal(reconcileWorkRefs(store, [row], NOW), false);
   assert.equal(reconcileWorkRefs(store, [{ ...row, running: true }], NOW), true);
   assert.equal(card.column, "doing");
+});
+
+const nudgeRows = [
+  ["start without ref", "agent.started", undefined, "lead", ["lead"], true],
+  ["start with unknown ref", "agent.started", "999", "lead", ["lead"], true],
+  ["start with matching ref", "agent.started", "001", "lead", ["lead"], false],
+  ["start by outside agent", "agent.started", undefined, "outside", ["lead"], false],
+  ["start by person", "agent.started", undefined, undefined, ["lead"], false],
+  ["start on open board", "agent.started", undefined, "lead", [], false],
+  ["answer event", "agent.answered", undefined, "lead", ["lead"], false],
+  ["running snapshot with unknown ref", undefined, "999", "lead", ["lead"], true],
+  ["running snapshot with matching ref", undefined, "001", "lead", ["lead"], false],
+  ["running snapshot by outside agent", undefined, undefined, "outside", ["lead"], false],
+  ["running snapshot by person", undefined, undefined, undefined, ["lead"], false],
+  ["running snapshot on open board", undefined, undefined, "lead", [], false],
+];
+for (const [name, type, ref, creator, controllers, expected] of nudgeRows) {
+  test(`nudge decision table: ${name}`, async () => {
+    const dir = seeded({ "001": { column: "done", links: [] } }, { controllers });
+    const row = agentEv(type, { ref, creator, running: true, agentName: "worker" });
+    const calls = [];
+    const call = async (...args) => calls.push(args);
+    if (type) {
+      writeCursor(dir, 1);
+      await workTick(dir, async () => ({ cursor: 2, events: [row] }), () => NOW, undefined,
+        (starts, store) => rememberNudgeStarts(dir, store, starts));
+      await nudgeUnlinked(dir, call, load(dir), [{ ...row, type: undefined, running: false }]);
+      assert.equal(readCursor(dir), 2);
+    } else {
+      await nudgeUnlinked(dir, call, load(dir), [row]);
+    }
+    if (!expected) return assert.deepEqual(calls, []);
+    assert.equal(calls.length, 1);
+    const [[path, { signal, ...request }]] = calls;
+    assert.ok(signal instanceof AbortSignal);
+    assert.deepEqual([path, request], ["/api/ext/v1/messages", {
+      method: "POST",
+      body: {
+        to: "lead",
+        text: 'Board: branch "feat" (agent "worker") has no open card in board "ws-picode". Use the Board create and link tools to track this branch. For future starts, pass the card ID as ref.',
+      },
+    }]);
+  });
+}
+
+for (const [name, patch, cards, settings] of [
+  ["stopped", { running: false }],
+  ["branch-only", { agentId: undefined }],
+  ["without branch", { branch: undefined }],
+  ["unknown workspace", { workspaceId: "unknown" }],
+  ["already manually linked", {}, { "001": {} }],
+  ["settings pending", {}, {}, { moved: false }],
+]) {
+  test(`nudge skips ${name}`, async () => {
+    const dir = seeded(cards ?? {}, { controllers: ["lead"], ...settings });
+    const row = agentEv(undefined, { creator: "lead", running: true, ...patch });
+    await nudgeUnlinked(dir, async () => assert.fail("unexpected send"), load(dir), [row]);
+  });
+}
+
+test("nudge persists across reopen, applies the rate limit atomically and never retries an ambiguous send", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const rows = ["feat", "also"].map((branch) => agentEv(undefined, { branch, creator: "lead", running: true }));
+  const store = load(dir);
+  const send = (call, offset, candidates = rows) => nudgeUnlinked(dir, call, store, candidates, Date.parse(NOW) + offset);
+  const pending = send(async () => { throw new Error("connection lost after POST"); }, 0);
+  await send(async () => assert.fail("concurrent rate limit"), 0);
+  await assert.rejects(pending, /connection lost after POST/);
+  closeAll();
+  await send(async () => assert.fail("persisted rate limit"), 29_999);
+  let sent = 0;
+  await send(async (_, request) => {
+    assert.match(request.body.text, /branch "also"/);
+    sent++;
+  }, 30_000);
+  assert.equal(sent, 1);
+  await send(async () => assert.fail("persisted dedup"), 60_000,
+    rows.map((row) => ({ ...row, tip: MERGE, agentId: "replacement" })));
+});
+
+test("a running agent makes a clean branch at its base eligible for a nudge", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const row = agentEv(undefined, { creator: "lead", running: true, merged: true, ahead: 0, dirty: 0 });
+  const calls = [];
+  await nudgeUnlinked(dir, async (_, { body }) => calls.push(body), load(dir), [row]);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].to, "lead");
+});
+
+test("deferred starts survive the cursor, a stopped agent, and reopening the database", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const starts = ["first", "second"].map((branch, index) =>
+    agentEv("agent.started", { branch, agentId: "worker-" + index, creator: "lead" }));
+  const queued = starts.map((row) => ({ ...row, type: undefined, running: true }));
+  writeCursor(dir, 1);
+  await workTick(dir, async () => ({ cursor: 2, events: starts }), () => NOW, undefined, (rows, store) => {
+    assert.equal(readCursor(dir), 1);
+    rememberNudgeStarts(dir, store, rows);
+  });
+  assert.equal(readCursor(dir), 2);
+  const sent = [];
+  const send = async (_, { body }) => sent.push(body.text);
+  await nudgeUnlinked(dir, send, load(dir), queued, Date.parse(NOW));
+  closeAll();
+  await nudgeUnlinked(dir, send, load(dir), [{ ...queued[1], running: false }], Date.parse(NOW) + 30_000);
+  assert.equal(sent.length, 2);
+  assert.match(sent[0], /branch "first"/);
+  assert.match(sent[1], /branch "second"/);
+});
+
+test("an old start needs a current worktree and respects the current ignored tip", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const store = load(dir);
+  const start = agentEv("agent.started", { creator: "lead" });
+  rememberNudgeStarts(dir, store, [start]);
+  store.boards[WS].ignoredBranches = [{ branch: start.branch, tip: MERGE }];
+  const send = async () => assert.fail("unexpected nudge");
+  await nudgeUnlinked(dir, send, store, []);
+  await nudgeUnlinked(dir, send, store, [{ ...start, type: undefined, tip: MERGE, running: true }]);
+});
+
+test("integrated work already followed by a Done card does not nudge", async () => {
+  const dir = seeded({ "001": { column: "done" } }, { controllers: ["lead"] });
+  const row = agentEv(undefined, { creator: "lead", running: true, merged: true });
+  await nudgeUnlinked(dir, async () => assert.fail("unexpected nudge"), load(dir), [row]);
+});
+
+test("a confirmed queue-full refusal permits a retry after the rate interval", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const row = agentEv(undefined, { creator: "lead", running: true });
+  const now = Date.parse(NOW);
+  const store = load(dir);
+  await assert.rejects(nudgeUnlinked(dir, async () => {
+    throw Object.assign(new Error("queue full"), { status: 429 });
+  }, store, [row], now), /queue full/);
+  await nudgeUnlinked(dir, async () => assert.fail("premature retry"), store, [row], now + 29_999);
+  let sent = 0;
+  const send = async () => { sent++; };
+  await nudgeUnlinked(dir, send, store, [row], now + 30_000);
+  await nudgeUnlinked(dir, send, store, [row], now + 60_000);
+  assert.equal(sent, 1);
+});
+
+test("a branch-only row cannot inherit a pending start even at the same tip", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const store = load(dir);
+  const start = agentEv("agent.started", { creator: "lead" });
+  rememberNudgeStarts(dir, store, [start]);
+  const worktree = { workspaceId: WS, branch: start.branch, tip: start.tip, merged: false };
+  await nudgeUnlinked(dir, async () => assert.fail("branch has no current creator"), store, [worktree]);
+});
+
+test("retry slots rotate among controllers with full queues", async () => {
+  const dir = seeded({}, { controllers: ["lead", "next"] });
+  const store = load(dir);
+  const rows = ["lead", "next"].map((creator) => agentEv(undefined, { creator, branch: creator, running: true }));
+  const now = Date.parse(NOW);
+  const targets = [];
+  const send = async (_, { body }) => {
+    targets.push(body.to);
+    if (targets.length < 4) throw Object.assign(new Error("queue full"), { status: 429 });
+  };
+  for (const offset of [0, 30_000, 60_000]) {
+    await assert.rejects(nudgeUnlinked(dir, send, store, rows, now + offset), /queue full/);
+  }
+  await nudgeUnlinked(dir, send, store, rows, now + 90_000);
+  assert.deepEqual(targets, ["lead", "next", "lead", "next"]);
+});
+
+test("a running branch keeps its ignored tip when cleaned back to its base", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const store = load(dir);
+  const row = agentEv(undefined, { creator: "lead", running: true, merged: true });
+  const board = store.boards[WS];
+  board.ignoredBranches = [{ branch: row.branch, tip: row.tip }];
+  assert.equal(pruneIgnored(board, [row]), false);
+  await nudgeUnlinked(dir, async () => assert.fail("ignored tip was nudged"), store, [row]);
+});
+
+test("a start detected only by snapshots survives throttling and worker stop", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const store = load(dir);
+  const rows = ["first", "second"].map((branch) =>
+    agentEv(undefined, { branch, creator: "lead", running: true }));
+  const now = Date.parse(NOW);
+  const sent = [];
+  const send = async (_, { body }) => sent.push(body.text);
+  await nudgeUnlinked(dir, send, store, rows, now);
+  await nudgeUnlinked(dir, send, store, [{ ...rows[1], running: false }], now + 30_000);
+  assert.equal(sent.length, 2);
+  assert.match(sent[1], /branch "second"/);
+});
+
+test("a removed worktree cannot transfer its pending nudge to a replacement", async () => {
+  const dir = seeded({}, { controllers: ["lead"] });
+  const store = load(dir);
+  const now = Date.parse(NOW);
+  const start = agentEv("agent.started", { creator: "lead" });
+  const send = async () => assert.fail("replacement worktree was nudged");
+  rememberNudgeStarts(dir, store, [start], now);
+  const worktree = { workspaceId: WS, branch: start.branch, merged: false };
+  await nudgeUnlinked(dir, send, store, [{ ...worktree, tip: MERGE }], now + 10_000);
+  await nudgeUnlinked(dir, send, store, [], now + 20_000, new Set([WS]));
+  await nudgeUnlinked(dir, send, store, [{ ...worktree, tip: TIP }], now + 30_000);
 });
