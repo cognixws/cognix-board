@@ -43,5 +43,5 @@ test("edit takes priority, labels and blockedBy; create and link describe work-r
   for (const key of ["priority", "labels", "blockedBy"]) assert.ok(tools.edit.inputSchema.properties[key], `edit schema has ${key}`);
   assert.match(tools.edit.description, /priority, labels, or blockers/);
   for (const id of ["create", "link"]) assert.match(tools[id].description, /work ref/, `${id} documents work-ref linking`);
-  assert.match(tools.list.description, /a ref the Board would link is not listed/, "list states the ref hiding rule");
+  assert.match(tools.list.description, /a ref the Board would link \(creator passes, room on the card\) is not listed/, "list states the ref hiding rule");
 });

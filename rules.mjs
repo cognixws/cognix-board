@@ -242,7 +242,7 @@ export function summary(card) {
     id: card.id, title: card.title, column: card.column,
     priority: card.priority, labels: card.labels, source: card.source,
     assignee: card.assignee ? card.assignee.agent : null,
-    blockedBy: card.blockedBy, updatedAt: card.updatedAt,
+    blockedBy: card.blockedBy ?? [], updatedAt: card.updatedAt,
     links: linksOf(card).map(({ kind, ref, title }) => ({ kind, ref, title })),
     steps: stepsOf(card).map(({ id, text, done }, i) => ({ n: i + 1, id, text, done: !!done })),
   };
@@ -448,8 +448,8 @@ export const ops = {
     const open = new Set(cards.filter((c) => c.column !== "done").map((c) => c.id));
     return cards
       .filter((c) => c.column === "ready" && !leaseValid(c))
-      .filter((c) => labels.every((l) => c.labels.includes(l)))
-      .filter((c) => c.blockedBy.every((b) => !open.has(b)))
+      .filter((c) => labels.every((l) => (c.labels ?? []).includes(l)))
+      .filter((c) => (c.blockedBy ?? []).every((b) => !open.has(b)))
       .sort((a, b) => (a.priority === b.priority ? a.id.localeCompare(b.id) : a.priority === "high" ? -1 : 1))[0] ?? null;
   },
 
@@ -648,10 +648,15 @@ export const ops = {
       if (!title || title.length > TITLE_MAX) throw new Error(`A title is 1 to ${TITLE_MAX} characters.`);
       if (title !== card.title) { was.title = card.title; change.title = title; }
     }
+    let bodyCut = false;
     if (hasBody) {
       const body = String(args.body);
       if (body.length > BODY_MAX) throw new Error(`A body is at most ${BODY_MAX} characters.`);
-      if (body !== (card.body ?? "")) { was.body = String(card.body ?? "").slice(0, BODY_KEEP); change.body = body; }
+      if (body !== (card.body ?? "")) {
+        bodyCut = String(card.body ?? "").length > BODY_KEEP;
+        was.body = String(card.body ?? "").slice(0, BODY_KEEP);
+        change.body = body;
+      }
     }
     if (hasPriority) {
       if (!["low", "medium", "high"].includes(args.priority)) throw new Error("Priority is one of low, medium, high.");
@@ -684,7 +689,7 @@ export const ops = {
     }).join(" and ");
     Object.assign(card, change);
     card.updatedAt = now;
-    card.history.push({ at: now, by: agent, kind: "edit", event: `edited ${what}`, fields, was, ...(was.body !== undefined && String(was.body).length >= BODY_KEEP ? { wasCut: true } : {}) });
+    card.history.push({ at: now, by: agent, kind: "edit", event: `edited ${what}`, fields, was, ...(bodyCut ? { wasCut: true } : {}) });
     return card;
   },
 

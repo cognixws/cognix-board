@@ -222,6 +222,24 @@ test("row: blockedBy replaces the wait list; unknown ids and self-blocking are r
   assert.deepEqual(cardOf(dir).blockedBy, []);
 });
 
+test("row: a legacy card missing blockedBy or labels still lists and offers", () => {
+  const dir = seeded([], { "001": { blockedBy: undefined, labels: undefined } });
+  const r = tool(dir, "list", {});
+  assert.equal(r.refused, false);
+  assert.match(r.text, /no blockers/);
+  assert.equal(tool(dir, "next", {}).out.card.id, "001");
+  assert.equal(tool(dir, "claim", { card: "001" }).refused, false);
+});
+
+test("row: wasCut is set only when the old body was actually cut", () => {
+  const dir = seeded([], { "001": { body: "b".repeat(2000) } });
+  edit(dir, { body: "new" });
+  assert.equal(cardOf(dir).history.at(-1).wasCut, undefined);
+  const dir2 = seeded([], { "001": { body: "b".repeat(2001) } });
+  edit(dir2, { body: "new" });
+  assert.equal(cardOf(dir2).history.at(-1).wasCut, true);
+});
+
 test("row: a blocker that reached done no longer holds the card for next or claim", () => {
   const dir = seeded([], { "001": { blockedBy: ["002"], column: "ready" }, "002": { column: "done" } });
   assert.equal(tool(dir, "next", {}).out.card.id, "001");

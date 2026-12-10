@@ -11,7 +11,7 @@ const ok = (text, structuredContent) => ({ content: [{ type: "text", text }], st
 
 function cardText(card) {
   const who = card.assignee ? `claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}` : "unclaimed";
-  const blocked = card.blockedBy.length ? `blocked by ${card.blockedBy.join(", ")}` : "no blockers";
+  const blocked = (card.blockedBy ?? []).length ? `blocked by ${card.blockedBy.join(", ")}` : "no blockers";
   const steps = card.checklist?.length ? `; steps ${card.checklist.filter((x) => x.done).length}/${card.checklist.length}` : "";
   return `${card.id} [${card.column}] ${card.title} (${card.priority}; ${who}; ${blocked}${steps})`;
 }
