@@ -35,7 +35,7 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.21.0");
+  assert.equal(m.version, "0.22.0");
 });
 
 test("edit takes priority, labels and blockedBy; create and link describe work-ref linking", () => {
@@ -44,4 +44,8 @@ test("edit takes priority, labels and blockedBy; create and link describe work-r
   assert.match(tools.edit.description, /priority, labels, or blockers/);
   for (const id of ["create", "link"]) assert.match(tools[id].description, /work ref/, `${id} documents work-ref linking`);
   assert.match(tools.list.description, /a ref the Board would link \(creator passes, room on the card\) is not listed/, "list states the ref hiding rule");
+});
+
+test("unlinked work nudges use the extension message permission", () => {
+  assert.ok(m.permissions.includes("messages:send"));
 });

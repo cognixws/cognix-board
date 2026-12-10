@@ -18,6 +18,7 @@ import { load, save, ops, summary, isLegacy, newBoard, adopt, boardSettings, mov
 import { migrateLegacy, sqliteMissing, dbPath, closeAll } from "./store.mjs";
 import { createStreamReader, intakeAction, mergeBranches, pruneIgnored, unlinkedWork } from "./intake.mjs";
 import { reconcileWorkRefs, workTick } from "./work.mjs";
+import { nudgeUnlinked, rememberNudgeStarts } from "./nudge.mjs";
 import { badgeTick } from "./badge.mjs";
 import { runTool, artifactToRead, agentToRead } from "./tools.mjs";
 
@@ -105,7 +106,7 @@ function hostTLSOptions() {
   return { rejectUnauthorized: false };
 }
 
-export function hostCall(path, { method = "GET", body } = {}) {
+export function hostCall(path, { method = "GET", body, signal } = {}) {
   const base = process.env.PICODE_URL;
   const token = process.env.PICODE_EXT_TOKEN;
   if (!base || !token) return Promise.resolve({ values: {}, secrets: {} });
@@ -120,6 +121,7 @@ export function hostCall(path, { method = "GET", body } = {}) {
     const req = doRequest(url, {
       ...tls,
       method,
+      signal,
       headers: { ...(body ? { "content-type": "application/json" } : {}), "X-PiCode-Extension-Token": token },
     }, (res) => {
       let data = "";
@@ -733,6 +735,15 @@ if (isMain || !process.argv[1]) {
   // agent that started or answered. A host without the door (older, or the
   // permission off) makes the call fail and the minute's read carries on.
   let lastWorkError = "";
+  let lastNudgeError = "";
+  const sendNudge = async (store, streams, enabled) => {
+    try {
+      await nudgeUnlinked(dataDir, hostCall, store, streams, Date.now(), enabled);
+    } catch (e) {
+      if (e.message !== lastNudgeError) console.log(`board: unlinked work nudge: ${e.message}`);
+      lastNudgeError = e.message;
+    }
+  };
   const workTimer = setInterval(() => {
     if (storeError || !process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) return;
     workTick(dataDir, hostCall, undefined, async () => {
@@ -743,6 +754,8 @@ if (isMain || !process.argv[1]) {
         if (error.status === 404) return undefined; // multi-branch cards use the ancestry poll on older hosts
         throw error;
       }
+    }, async (starts, store) => {
+      rememberNudgeStarts(dataDir, store, starts);
     }).then(() => { lastWorkError = ""; }, (e) => {
       if (e.message === lastWorkError) return;
       lastWorkError = e.message;
@@ -771,6 +784,10 @@ if (isMain || !process.argv[1]) {
       const linked = streams && reconcileWorkRefs(store, streams, new Date().toISOString());
       if (pruned || linked) save(dataDir, store);
       const unlinked = on.reduce((sum, ws) => sum + unlinkedWork(store, fresh, ws.id).length, 0);
+      if (streams) {
+        const enabled = new Set(on.map((ws) => ws.id));
+        await sendNudge(store, streams.filter((row) => enabled.has(row.workspaceId)), enabled);
+      }
       await badgeTick(dataDir, hostCall, on.map((w) => w.id), Date.now(), unlinked);
       lastBadgeError = "";
     } catch (e) {

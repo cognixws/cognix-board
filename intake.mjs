@@ -88,7 +88,7 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
 // This runs only after a successful snapshot for an enabled workspace.
 export function pruneIgnored(board, streams) {
   if (!board?.ignoredBranches?.length) return false;
-  const available = new Map(streams.filter((row) => row.workspaceId === board.workspace && !row.merged).map(({ branch, tip }) => [branch, tip]));
+  const available = new Map(streams.filter((row) => row.workspaceId === board.workspace && (!row.merged || row.running === true)).map(({ branch, tip }) => [branch, tip]));
   const keep = board.ignoredBranches.filter((row) => row?.tip && row.tip === available.get(row.branch));
   if (keep.length === board.ignoredBranches.length) return false;
   board.ignoredBranches = keep;
