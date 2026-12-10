@@ -90,7 +90,7 @@ test("rows: the same text, neither field, a bad title, a long body, an imported 
   const before = snap(dir);
   assert.equal(edit(dir, { title: "card 001", body: "body 001" }).refused, false);
   assert.equal(snap(dir), before, "same text records nothing");
-  for (const [args, re] of [[{}, /new title, body, priority, labels/], [{ title: "   " }, /1 to 200/], [{ title: "x".repeat(201) }, /1 to 200/], [{ body: "x".repeat(8001) }, /at most 8000/]]) {
+  for (const [args, re] of [[{}, /new title, body, priority, labels, or blockedBy/], [{ title: "   " }, /1 to 200/], [{ title: "x".repeat(201) }, /1 to 200/], [{ body: "x".repeat(8001) }, /at most 8000/]]) {
     const r = edit(dir, args);
     assert.deepEqual([r.refused, re.test(r.text)], [true, true], r.text);
   }
@@ -220,6 +220,14 @@ test("row: blockedBy replaces the wait list; unknown ids and self-blocking are r
   assert.equal(snap(dir), before);
   assert.deepEqual(edit(dir, { blockedBy: [] }).refused, false);
   assert.deepEqual(cardOf(dir).blockedBy, []);
+});
+
+test("row: a blocker that reached done no longer holds the card for next or claim", () => {
+  const dir = seeded([], { "001": { blockedBy: ["002"], column: "ready" }, "002": { column: "done" } });
+  assert.equal(tool(dir, "next", {}).out.card.id, "001");
+  const r = tool(dir, "claim", { card: "001" });
+  assert.equal(r.refused, false);
+  assert.match(r.text, /^Claimed 001/);
 });
 
 test("row: one edit can set title, priority, labels and blockers together", () => {

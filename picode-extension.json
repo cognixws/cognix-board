@@ -206,7 +206,7 @@
           },
           {
             "id": "create",
-            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card. Label it decision when it is a question the person must answer. Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board, so no link or move call is needed. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
+            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card. Label it decision when it is a question the person must answer. Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board (decision cards and other columns keep their stage), so no link or move call is needed. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -254,7 +254,7 @@
           },
           {
             "id": "link",
-            "description": "Link what the work produced to a card: an artifact you published (by its id), a branch, a merge's commit, a web address, or an agent (by id or exact name). Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board, so no link or move call is needed. A card linked to a branch or an agent moves to Done by itself, with the merge's revision, once COGNIX[WS] sees that branch merged; the page shows a linked agent's live state. Every agent may add a link, whoever controls the board; remove: true takes one away (the agent that added it, a controller or the person; an agent by its id).",
+            "description": "Link what the work produced to a card: an artifact you published (by its id), a branch, a merge's commit, a web address, or an agent (by id or exact name). Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board (decision cards and other columns keep their stage), so no link or move call is needed. A card linked to a branch or an agent moves to Done by itself, with the merge's revision, once COGNIX[WS] sees that branch merged; the page shows a linked agent's live state. Every agent may add a link, whoever controls the board; remove: true takes one away (the agent that added it, a controller or the person; an agent by its id).",
             "inputSchema": {
               "type": "object",
               "properties": {

@@ -48,7 +48,7 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
     for (const link of card.links ?? []) if (link?.kind === "agent" && link.ref) agents.add(link.ref);
     if (card.assignee?.agent) agents.add(card.assignee.agent);
     for (const id of agents) {
-      const branch = streams.find((row) => row.workspaceId === board.workspace && row.agentId === id)?.branch;
+      const branch = (streams ?? []).find((row) => row.workspaceId === board.workspace && row.agentId === id)?.branch;
       if (branch) linked.add(branch);
     }
     for (const branch of mergeBranches(board, card, streams)) linked.add(branch);

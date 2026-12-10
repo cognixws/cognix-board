@@ -469,7 +469,10 @@ export const ops = {
       card.history.push({ at: now, by: agent, kind: "renewed", event: `renewed for ${minutes}m` });
       return card;
     }
-    if (card.blockedBy.length) throw new Error(`${card.id} is blocked.`);
+    // Blocked only by cards still open, like next: a blocker that reached
+    // done no longer holds the card.
+    const open = new Set(Object.values(board.cards).filter((c) => c.column !== "done").map((c) => c.id));
+    if ((card.blockedBy ?? []).some((b) => open.has(b))) throw new Error(`${card.id} is blocked.`);
     const active = Object.values(board.cards).filter((c) => c.column === "doing" && leaseValid(c)).length;
     if (active >= wipLimit) throw new Error(`Doing column is at its limit of ${wipLimit}.`);
     card.assignee = { agent, since: now, leaseUntil: new Date(Date.now() + minutes * 60000).toISOString() };
@@ -652,7 +655,7 @@ export const ops = {
     }
     if (hasPriority) {
       if (!["low", "medium", "high"].includes(args.priority)) throw new Error("Priority is one of low, medium, high.");
-      if (args.priority !== card.priority) { was.priority = card.priority; change.priority = args.priority; }
+      if (args.priority !== card.priority) { was.priority = card.priority ?? "medium"; change.priority = args.priority; }
     }
     if (hasLabels) {
       if (!Array.isArray(args.labels)) throw new Error("Labels is a list of labels.");
