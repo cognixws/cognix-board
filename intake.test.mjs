@@ -95,6 +95,40 @@ test("a branch with new commits invalidates that branch's earlier merge evidence
   assert.equal(card.column, "doing");
 });
 
+test("a ref'd branch is never unlinked when its card keeps an older branch (review-ext-r0 on 302)", () => {
+  const { store, board } = fixture();
+  board.cards["302"] = { id: "302", title: "card 302", body: "", source: null, labels: [], priority: "medium",
+    column: "doing", assignee: null, blockedBy: [], updatedAt: now, history: [],
+    links: [{ kind: "branch", ref: "old-branch", title: "old-branch", by: "admin", at: now }] };
+  const rows = [stream("review-ext-r0", { agentId: "worker-new", agentName: "Worker", creator: "admin", ref: "302", running: true })];
+  assert.deepEqual(unlinkedWork(store, rows, workspace.id).map((row) => row.branch), []);
+});
+
+test("a ref'd branch is never unlinked even when its creator may not link it (token-floor-300 on 300)", () => {
+  const { store, board } = fixture();
+  board.cards["300"] = { id: "300", title: "card 300", body: "", source: null, labels: [], priority: "medium",
+    column: "doing", assignee: null, blockedBy: [], updatedAt: now, history: [],
+    links: [{ kind: "agent", ref: "worker-old", title: "worker-old", by: "admin", at: now }] };
+  const rows = [stream("token-floor-300", { agentId: "worker-new", agentName: "Worker", creator: "outsider", ref: "300", running: true })];
+  assert.deepEqual(unlinkedWork(store, rows, workspace.id).map((row) => row.branch), []);
+});
+
+test("a ref'd branch is never unlinked when its card links nothing yet (opencode-first-launch on 274)", () => {
+  const { store, board } = fixture();
+  board.cards["274"] = { id: "274", title: "card 274", body: "", source: null, labels: [], priority: "medium",
+    column: "ready", assignee: null, blockedBy: [], updatedAt: now, history: [], links: [] };
+  const rows = [stream("opencode-first-launch", { agentId: "worker-new", agentName: "Worker", creator: "admin", ref: "274", running: true })];
+  assert.deepEqual(unlinkedWork(store, rows, workspace.id).map((row) => row.branch), []);
+});
+
+test("an outsider-linked branch still suppresses intake on a Doing card", () => {
+  const { store, board } = fixture();
+  board.cards["310"] = { id: "310", title: "card 310", body: "", source: null, labels: [], priority: "medium",
+    column: "doing", assignee: null, blockedBy: [], updatedAt: now, history: [],
+    links: [{ kind: "branch", ref: "feat/outsider", title: "feat/outsider", by: "worker", at: now }] };
+  assert.deepEqual(unlinkedWork(store, [stream("feat/outsider", { agentId: "worker" })], workspace.id), []);
+});
+
 test("a card holder's work branch suppresses intake and closes its card", () => {
   const { store } = fixture();
   const card = start(store);

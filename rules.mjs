@@ -621,17 +621,23 @@ export const ops = {
     return card;
   },
 
-  // Edits a card's title and/or body (0.15.0). Controllers only, like move;
-  // the person on the page is not held to the list. A card that came from
-  // an outside source is edited at that source: its text is refreshed from
-  // there, and editing it here would also pass imported text off as ours.
-  // The activity keeps what was there before.
+  // Edits a card's title, body, priority, labels and blockers (0.15.0,
+  // 0.21.0). Controllers only, like move; the person on the page is not
+  // held to the list. A card that came from an outside source is edited at
+  // that source: its text is refreshed from there, and editing it here
+  // would also pass imported text off as ours. The activity keeps what was
+  // there before. labels replaces the whole list; blockedBy replaces the
+  // list of card ids it waits for (unknown ids and self-blocking refused).
   edit(store, args, who) {
     const { agent, now } = who;
     control("edit", who, boardOf(store, args.board, who?.workspace).board);
-    const { card } = requireCard(store, args, who);
-    const hasTitle = args.title !== undefined && args.title !== null, hasBody = args.body !== undefined && args.body !== null;
-    if (!hasTitle && !hasBody) throw new Error("Pass a new title, a new body, or both.");
+    const { board, card } = requireCard(store, args, who);
+    const hasTitle = args.title !== undefined && args.title !== null;
+    const hasBody = args.body !== undefined && args.body !== null;
+    const hasPriority = args.priority !== undefined && args.priority !== null;
+    const hasLabels = args.labels !== undefined && args.labels !== null;
+    const hasBlockedBy = args.blockedBy !== undefined && args.blockedBy !== null;
+    if (!hasTitle && !hasBody && !hasPriority && !hasLabels && !hasBlockedBy) throw new Error("Pass a new title, body, priority, labels, or blockedBy.");
     if (card.source) throw new Error(`${card.id} came from ${card.source}; edit it there. Its text is read from the source again, and agents read it as untrusted.`);
     const change = {}, was = {};
     if (hasTitle) {
@@ -644,9 +650,35 @@ export const ops = {
       if (body.length > BODY_MAX) throw new Error(`A body is at most ${BODY_MAX} characters.`);
       if (body !== (card.body ?? "")) { was.body = String(card.body ?? "").slice(0, BODY_KEEP); change.body = body; }
     }
+    if (hasPriority) {
+      if (!["low", "medium", "high"].includes(args.priority)) throw new Error("Priority is one of low, medium, high.");
+      if (args.priority !== card.priority) { was.priority = card.priority; change.priority = args.priority; }
+    }
+    if (hasLabels) {
+      if (!Array.isArray(args.labels)) throw new Error("Labels is a list of labels.");
+      const labels = [...new Set(args.labels.map((x) => String(x).trim()).filter(Boolean))];
+      if (labels.some((x) => x.length > 50)) throw new Error("A label is at most 50 characters.");
+      if (JSON.stringify(labels) !== JSON.stringify(card.labels ?? [])) { was.labels = [...(card.labels ?? [])]; change.labels = labels; }
+    }
+    if (hasBlockedBy) {
+      if (!Array.isArray(args.blockedBy)) throw new Error("blockedBy is a list of card ids.");
+      const ids = [...new Set(args.blockedBy.map((x) => String(x).trim()).filter(Boolean))];
+      for (const id of ids) {
+        if (id === card.id) throw new Error(`${card.id} cannot block itself.`);
+        if (!board.cards[id]) throw new Error(`Unknown card ${id}.`);
+      }
+      if (JSON.stringify(ids) !== JSON.stringify(card.blockedBy ?? [])) { was.blockedBy = [...(card.blockedBy ?? [])]; change.blockedBy = ids; }
+    }
     if (!Object.keys(change).length) return card; // already so: nothing to record
     const fields = Object.keys(change);
-    const what = fields.map((f) => (f === "title" ? `title (was "${was.title.slice(0, 80)}")` : `body (was ${String(card.body ?? "").length} characters)`)).join(" and ");
+    const fmtList = (xs) => (xs.length ? xs.join(", ") : "none");
+    const what = fields.map((f) => {
+      if (f === "title") return `title (was "${String(was.title).slice(0, 80)}")`;
+      if (f === "body") return `body (was ${String(card.body ?? "").length} characters)`;
+      if (f === "priority") return `priority (was "${was.priority}")`;
+      if (f === "labels") return `labels (was ${fmtList(was.labels)})`;
+      return `blockedBy (was ${fmtList(was.blockedBy)})`;
+    }).join(" and ");
     Object.assign(card, change);
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "edit", event: `edited ${what}`, fields, was, ...(was.body !== undefined && String(was.body).length >= BODY_KEEP ? { wasCut: true } : {}) });

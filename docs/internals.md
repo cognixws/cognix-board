@@ -131,10 +131,12 @@ fresh (a few seconds) like a claim does. What the API does not give is in
 
 ## Edit and detail (0.15.0)
 
-`edit` changes a card's title (1 to 200) and/or body (8000), controllers
-only like `move`; the person on the page is not held to the list, and the
-page has no edit field yet. The activity records `edited …` (kind `edit`)
-with `was` (the old title, the old body up to 2000 characters). A card with
+`edit` changes a card's title (1 to 200), body (8000), priority (low,
+medium, high), labels (replaces the list) and blockedBy (card ids;
+unknown ids and self-blocking refused), controllers only like `move`;
+the person on the page is not held to the list, and the page has no edit
+field yet. The activity records `edited …` (kind `edit`) with `was`
+(the old values; the old body up to 2000 characters). A card with
 a `source` is refused: its text is read from the source again on every
 sync and agents read it as untrusted, so an edit here would be lost or
 would pass imported text off as the Board's own.

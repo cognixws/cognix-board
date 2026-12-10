@@ -40,15 +40,33 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
   const board = store.boards?.[workspaceId];
   const linked = new Set();
   for (const card of Object.values(board?.cards ?? {})) {
-    if (card.column !== "done") {
-      for (const branch of mergeBranches(board, card, streams)) linked.add(branch);
+    if (card.column === "done") continue;
+    // Every branch the card names suppresses intake, whoever linked it:
+    // trustedLinks is the merge watch, not the intake list.
+    for (const link of card.links ?? []) if (link?.kind === "branch" && link.ref) linked.add(link.ref);
+    const agents = new Set();
+    for (const link of card.links ?? []) if (link?.kind === "agent" && link.ref) agents.add(link.ref);
+    if (card.assignee?.agent) agents.add(card.assignee.agent);
+    for (const id of agents) {
+      const branch = streams.find((row) => row.workspaceId === board.workspace && row.agentId === id)?.branch;
+      if (branch) linked.add(branch);
+    }
+    for (const branch of mergeBranches(board, card, streams)) linked.add(branch);
+  }
+  // A branch whose agent carries a ref to an existing card of this board is
+  // never unlinked, even before the Board links it (missed start, outside
+  // creator, older links still on the card). Linking stays rule-gated.
+  const refed = new Set();
+  for (const row of streams ?? []) {
+    if (row.workspaceId === workspaceId && row.branch && row.agentId && row.ref && Object.hasOwn(board?.cards ?? {}, String(row.ref))) {
+      refed.add(row.branch);
     }
   }
   const ignored = new Map((board?.ignoredBranches ?? []).filter((row) => row?.tip).map(({ branch, tip }) => [branch, tip]));
   const rows = new Map();
-  for (const stream of streams) {
+  for (const stream of streams ?? []) {
     const { branch, agentId, agentName, workspaceId: workspace, merged, ahead, dirty, lastCommitAt, tip, running } = stream;
-    if (workspace !== workspaceId || !branch || merged || linked.has(branch) || (ignored.has(branch) && ignored.get(branch) === tip) !== showIgnored) continue;
+    if (workspace !== workspaceId || !branch || merged || linked.has(branch) || refed.has(branch) || (ignored.has(branch) && ignored.get(branch) === tip) !== showIgnored) continue;
     if (!rows.has(branch)) rows.set(branch, { branch, tip, ahead, dirty, lastCommitAt, agents: [] });
     if (agentId && running !== false && !rows.get(branch).agents.some((agent) => agent.id === agentId)) {
       rows.get(branch).agents.push({ id: agentId, name: agentName });

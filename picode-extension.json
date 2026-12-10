@@ -14,7 +14,7 @@
     "merge:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.20.0",
+  "version": "0.21.0",
   "apiVersion": 29,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
@@ -206,7 +206,7 @@
           },
           {
             "id": "create",
-            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card. Label it decision when it is a question the person must answer. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
+            "description": "Create a card. Idempotent per external source id: repeating a synced issue returns the existing card. Label it decision when it is a question the person must answer. Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board, so no link or move call is needed. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -254,7 +254,7 @@
           },
           {
             "id": "link",
-            "description": "Link what the work produced to a card: an artifact you published (by its id), a branch, a merge's commit, a web address, or an agent (by id or exact name). A card linked to a branch or an agent moves to Done by itself, with the merge's revision, once COGNIX[WS] sees that branch merged; the page shows a linked agent's live state. The person opens a link from the card. Every agent may add a link, whoever controls the board; remove: true takes one away (the agent that added it, a controller or the person; an agent by its id).",
+            "description": "Link what the work produced to a card: an artifact you published (by its id), a branch, a merge's commit, a web address, or an agent (by id or exact name). Launch an agent with the card id as its work ref and the Board links agent and branch itself, moving Backlog or Ready to Doing when the creator controls the board, so no link or move call is needed. A card linked to a branch or an agent moves to Done by itself, with the merge's revision, once COGNIX[WS] sees that branch merged; the page shows a linked agent's live state. Every agent may add a link, whoever controls the board; remove: true takes one away (the agent that added it, a controller or the person; an agent by its id).",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -348,7 +348,7 @@
           },
           {
             "id": "edit",
-            "description": "Edit a card's title and/or body. Each board names its own controllers; on a board that names them, only they may call this, like move. A card that came from an outside source (an issue) is edited there. The card's activity records the edit with what was there before.",
+            "description": "Edit a card's title, body, priority, labels, or blockers. Labels replaces the list; blockedBy replaces the card ids it waits for (unknown ids and self-blocking are refused). Each board names its own controllers; on a board that names them, only they may call this, like move. A card that came from an outside source (an issue) is edited there. The card's activity records the edit with what was there before.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -370,6 +370,21 @@
                   "type": "string",
                   "description": "The new body, at most 8000 characters. An empty string clears it.",
                   "maxLength": 8000
+                },
+                "priority": {
+                  "type": "string",
+                  "description": "The new priority: low, medium, or high.",
+                  "enum": ["low", "medium", "high"]
+                },
+                "labels": {
+                  "type": "array",
+                  "description": "The new labels, replacing the list.",
+                  "items": { "type": "string" }
+                },
+                "blockedBy": {
+                  "type": "array",
+                  "description": "The card ids it waits for, replacing the list.",
+                  "items": { "type": "string" }
                 }
               },
               "required": [

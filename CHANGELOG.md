@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.21.0 (apiVersion 29)
+
+- `board edit` sets `priority` (low, medium, high), `labels` (replaces the
+  list) and `blockedBy` (card ids; unknown ids and self-blocking refused),
+  under the same controller rule as the other writes, each change recorded
+  in the card's history.
+- Unlinked work no longer lists a branch whose agent carries a ref to an
+  existing card of that board, even before the Board links it; every branch
+  a card names suppresses intake, whoever linked it.
+- `board create` and `board link` say that launching an agent with the card
+  id as its work ref links agent and branch itself and moves Backlog or
+  Ready to Doing when the creator controls the board.
+
 ## 0.20.0 (apiVersion 29)
 
 - Link agents and branches to cards from their work item references when

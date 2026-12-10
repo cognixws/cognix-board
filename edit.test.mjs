@@ -90,7 +90,7 @@ test("rows: the same text, neither field, a bad title, a long body, an imported 
   const before = snap(dir);
   assert.equal(edit(dir, { title: "card 001", body: "body 001" }).refused, false);
   assert.equal(snap(dir), before, "same text records nothing");
-  for (const [args, re] of [[{}, /new title, a new body/], [{ title: "   " }, /1 to 200/], [{ title: "x".repeat(201) }, /1 to 200/], [{ body: "x".repeat(8001) }, /at most 8000/]]) {
+  for (const [args, re] of [[{}, /new title, body, priority, labels/], [{ title: "   " }, /1 to 200/], [{ title: "x".repeat(201) }, /1 to 200/], [{ body: "x".repeat(8001) }, /at most 8000/]]) {
     const r = edit(dir, args);
     assert.deepEqual([r.refused, re.test(r.text)], [true, true], r.text);
   }
@@ -153,4 +153,82 @@ test("row: newlines in a note or body never forge a card line in the list text",
   const r = tool(dir, "list", { detail: true, column: "ready" });
   assert.equal(r.text.split("\n").filter((l) => /^002 /.test(l)).length, 1);
   assert.equal(r.out.cards[0].detail.body, "a b");
+});
+
+test("row: a controller sets priority; a bad value is refused", () => {
+  const dir = seeded([BOSS]);
+  const r = edit(dir, { priority: "high" }, BOSS);
+  assert.deepEqual([r.refused, r.text], [false, "Edited 001."]);
+  const c = cardOf(dir);
+  assert.equal(c.priority, "high");
+  const h = c.history.at(-1);
+  assert.deepEqual([h.kind, h.by, h.fields, h.was], ["edit", BOSS, ["priority"], { priority: "medium" }]);
+  assert.match(h.event, /edited priority \(was "medium"\)/);
+  const before = snap(dir);
+  assert.equal(edit(dir, { priority: "high" }, BOSS).refused, false);
+  assert.equal(snap(dir), before, "same priority records nothing");
+  for (const bad of ["urgent", "", "HIGH", 5]) {
+    const rb = edit(dir, { priority: bad }, BOSS);
+    assert.deepEqual([rb.refused, /low, medium, high/.test(rb.text)], [true, true], rb.text);
+  }
+  assert.equal(snap(dir), before);
+});
+
+test("row: an agent off the list cannot set priority, labels or blockers", () => {
+  const dir = seeded([BOSS]);
+  const before = snap(dir);
+  for (const args of [{ priority: "high" }, { labels: ["ui"] }, { blockedBy: [] }]) {
+    const r = edit(dir, args, HAND);
+    assert.deepEqual([r.refused, /controlled by admin-1/.test(r.text)], [true, true], JSON.stringify(args));
+  }
+  assert.equal(snap(dir), before);
+});
+
+test("row: labels replace the whole list; a non-list is refused", () => {
+  const dir = seeded([], { "001": { labels: ["ui"] } });
+  const r = edit(dir, { labels: ["core", " ui ", "core"] });
+  assert.equal(r.refused, false);
+  assert.deepEqual(cardOf(dir).labels, ["core", "ui"]);
+  const h = cardOf(dir).history.at(-1);
+  assert.deepEqual([h.kind, h.fields, h.was], ["edit", ["labels"], { labels: ["ui"] }]);
+  assert.match(h.event, /edited labels \(was ui\)/);
+  const before = snap(dir);
+  assert.equal(edit(dir, { labels: ["core", "ui"] }).refused, false);
+  assert.equal(snap(dir), before, "same labels record nothing");
+  assert.equal(edit(dir, { labels: "ui" }).refused, true);
+  assert.equal(edit(dir, { labels: ["x".repeat(51)] }).refused, true);
+  assert.equal(snap(dir), before);
+  assert.deepEqual(edit(dir, { labels: [] }).refused, false);
+  assert.deepEqual(cardOf(dir).labels, []);
+});
+
+test("row: blockedBy replaces the wait list; unknown ids and self-blocking are refused", () => {
+  const dir = seeded([], { "001": { blockedBy: [] } });
+  const r = edit(dir, { blockedBy: ["002"] });
+  assert.deepEqual([r.refused, r.text], [false, "Edited 001."]);
+  assert.deepEqual(cardOf(dir).blockedBy, ["002"]);
+  const h = cardOf(dir).history.at(-1);
+  assert.deepEqual([h.kind, h.fields, h.was], ["edit", ["blockedBy"], { blockedBy: [] }]);
+  assert.match(h.event, /edited blockedBy \(was none\)/);
+  const before = snap(dir);
+  assert.equal(edit(dir, { blockedBy: ["002"] }).refused, false);
+  assert.equal(snap(dir), before, "same blockers record nothing");
+  for (const [args, re] of [[{ blockedBy: ["404"] }, /Unknown card 404/], [{ blockedBy: ["001"] }, /cannot block itself/], [{ blockedBy: "002" }, /list of card ids/]]) {
+    const rb = edit(dir, args);
+    assert.deepEqual([rb.refused, re.test(rb.text)], [true, true], rb.text);
+  }
+  assert.equal(snap(dir), before);
+  assert.deepEqual(edit(dir, { blockedBy: [] }).refused, false);
+  assert.deepEqual(cardOf(dir).blockedBy, []);
+});
+
+test("row: one edit can set title, priority, labels and blockers together", () => {
+  const dir = seeded([BOSS]);
+  const r = edit(dir, { title: "New", priority: "low", labels: ["docs"], blockedBy: ["002"] }, BOSS);
+  assert.equal(r.refused, false);
+  const c = cardOf(dir);
+  assert.deepEqual([c.title, c.priority, c.labels, c.blockedBy], ["New", "low", ["docs"], ["002"]]);
+  const h = c.history.at(-1);
+  assert.deepEqual(h.fields, ["title", "priority", "labels", "blockedBy"]);
+  assert.deepEqual(h.was, { title: "card 001", priority: "medium", labels: [], blockedBy: [] });
 });

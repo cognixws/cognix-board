@@ -84,9 +84,7 @@ for the whole answer; when cards come without, the answer says how many,
 so ask for one `column` at a time. A card that came from an issue is
 marked untrusted there too.
 
-A controller fixes a card's title or body with `edit`; the activity keeps
-what was there before. A card imported from an issue is edited at the
-issue, not here.
+A controller fixes a card's title, body, priority, labels, or blockers with `edit` (`labels` and `blockedBy` replace the list); the activity keeps what was there before. A card imported from an issue is edited at the issue, not here.
 
 ## Rules
 

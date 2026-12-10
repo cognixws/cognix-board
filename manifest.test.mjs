@@ -35,5 +35,12 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.20.0");
+  assert.equal(m.version, "0.21.0");
+});
+
+test("edit takes priority, labels and blockedBy; create and link describe work-ref linking", () => {
+  const tools = Object.fromEntries(m.agent.capabilities.flatMap((c) => c.tools).map((t) => [t.id, t]));
+  for (const key of ["priority", "labels", "blockedBy"]) assert.ok(tools.edit.inputSchema.properties[key], `edit schema has ${key}`);
+  assert.match(tools.edit.description, /priority, labels, or blockers/);
+  for (const id of ["create", "link"]) assert.match(tools[id].description, /work ref/, `${id} documents work-ref linking`);
 });

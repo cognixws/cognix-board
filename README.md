@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.20.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.21.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -52,7 +52,7 @@ Agents get the `board` tools in the workspaces where the Board is on:
 | `list`, `next` | Read a board's cards. The controller also sees unlinked branches. (`detail: true` adds each body and latest note, cut to a size limit); take the first ready card with no blockers |
 | `claim`, `release` | Hold a card for a while (a lease the holder renews), or give it back |
 | `move` | Move a card between stages; Done needs the merge that closed it |
-| `edit` | Change a card's title and body, with what was there kept in its activity (not on cards imported from an issue) |
+| `edit` | Change a card's title, body, priority, labels, or blockers, with what was there kept in its activity (not on cards imported from an issue) |
 | `comment` | Write a note on a card |
 | `create` | Add a card (once per outside source, such as an issue) |
 | `link` | Link what the work produced or who is doing it: an artifact, a branch, a merge, an address, an agent (by id or name) |
