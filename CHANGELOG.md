@@ -6,9 +6,11 @@
   list) and `blockedBy` (card ids; unknown ids and self-blocking refused),
   under the same controller rule as the other writes, each change recorded
   in the card's history.
-- Unlinked work no longer lists a branch whose agent carries a ref to an
-  existing card of that board, even before the Board links it; every branch
-  a card names suppresses intake, whoever linked it.
+- Unlinked work hides a branch whose agent carries a ref the Board would
+  link (creator passes the controllers, card has room); one it refuses —
+  an outside creator, a full card — stays listed so the controller sees
+  work the Board will not track. Only trusted links suppress intake, as
+  for the merge watch.
 - `board create` and `board link` say that launching an agent with the card
   id as its work ref links agent and branch itself and moves Backlog or
   Ready to Doing when the creator controls the board.

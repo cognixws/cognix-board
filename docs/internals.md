@@ -261,3 +261,11 @@ existing observed starts, promotion does not claim a lease.
 The existing 50-link cap applies. `work.test.mjs` covers both ref sources
 and cursor behavior. `links.test.mjs` covers the HTTP tool path with a
 temporary Board database.
+
+Unlinked work (0.21.0) hides a branch whose stream agent carries a ref only
+when the Board would actually link it: the creator passes the board's
+controller rule (or is undefined, as for a person-created agent), the
+settings have moved, and the card has room for the agent or branch (or
+would adopt an outside author's matching link). A refused ref — an outside
+creator, a full card — stays listed, and only trusted links suppress
+intake, as for the merge watch, so a stranger's link cannot hide a branch.

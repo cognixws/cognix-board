@@ -1,4 +1,4 @@
-import { newBoard, ops, trustedLinks, MERGE_WATCH, landCard } from "./rules.mjs";
+import { newBoard, ops, trustedLinks, MERGE_WATCH, landCard, boardSettings, mayControl, LINKS_MAX } from "./rules.mjs";
 
 // Git worktrees can change outside the host feed. Page, tools and badge
 // share a snapshot. Actions wait out any poll that started before the click.
@@ -31,7 +31,7 @@ export function mergeBranches(board, card, streams = []) {
   if (explicit.length) return [...new Set(explicit)];
   const agent = links.filter((link) => link.kind === "agent").at(-1)?.ref || card.assignee?.agent;
   if (!agent) return [];
-  const branch = streams.find((row) => row.workspaceId === board.workspace && row.agentId === agent)?.branch ||
+  const branch = (streams ?? []).find((row) => row.workspaceId === board.workspace && row.agentId === agent)?.branch ||
     (card.mergeWatch?.key === "agent:" + agent ? card.mergeWatch.branch : "");
   return branch ? [branch] : [];
 }
@@ -40,25 +40,35 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
   const board = store.boards?.[workspaceId];
   const linked = new Set();
   for (const card of Object.values(board?.cards ?? {})) {
-    if (card.column === "done") continue;
-    // Every branch the card names suppresses intake, whoever linked it:
-    // trustedLinks is the merge watch, not the intake list.
-    for (const link of card.links ?? []) if (link?.kind === "branch" && link.ref) linked.add(link.ref);
-    const agents = new Set();
-    for (const link of card.links ?? []) if (link?.kind === "agent" && link.ref) agents.add(link.ref);
-    if (card.assignee?.agent) agents.add(card.assignee.agent);
-    for (const id of agents) {
-      const branch = (streams ?? []).find((row) => row.workspaceId === board.workspace && row.agentId === id)?.branch;
-      if (branch) linked.add(branch);
+    if (card.column !== "done") {
+      for (const branch of mergeBranches(board, card, streams)) linked.add(branch);
     }
-    for (const branch of mergeBranches(board, card, streams)) linked.add(branch);
   }
   // A branch whose agent carries a ref to an existing card of this board is
-  // never unlinked, even before the Board links it (missed start, outside
-  // creator, older links still on the card). Linking stays rule-gated.
+  // hidden only when the Board would actually link it: the row names this
+  // workspace, an agent and an existing card, its creator passes the board's
+  // controller rule (or is undefined, as for a person-created agent), the
+  // settings have moved, and linking would change the card (room for the
+  // agent or branch, or adoption of an outside author's matching link). A
+  // ref the Board refuses — an outside creator, a full card — stays listed
+  // so the controller sees work the Board will not track.
   const refed = new Set();
-  for (const row of streams ?? []) {
-    if (row.workspaceId === workspaceId && row.branch && row.agentId && row.ref && Object.hasOwn(board?.cards ?? {}, String(row.ref))) {
+  if (store.settingsMoved && board) {
+    const controllers = boardSettings(board).controllers;
+    const outside = (by) => !mayControl(controllers, by) && by !== "owner (page)" && by !== "board";
+    for (const row of streams ?? []) {
+      if (row.workspaceId !== workspaceId || !row.branch || !row.agentId || !row.ref) continue;
+      const card = board.cards?.[String(row.ref)];
+      if (!card) continue;
+      if (row.creator != null && !mayControl(controllers, row.creator)) continue;
+      const links = card.links ?? [];
+      const wouldLink = (kind, ref) => {
+        if (!ref) return false;
+        const at = links.findIndex((l) => l.kind === kind && l.ref === ref);
+        if (at >= 0) return outside(links[at].by); // adoption only from an outside author
+        return links.length < LINKS_MAX;
+      };
+      if (!wouldLink("agent", row.agentId) && !wouldLink("branch", row.branch)) continue;
       refed.add(row.branch);
     }
   }

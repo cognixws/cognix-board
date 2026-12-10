@@ -18,7 +18,10 @@ Version 0.21.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
   No agent), never colour alone. Doing reads by attention, and its cards no
   agent holds are one group with **Link an agent**.
 - **Unlinked work** shows branches with worktrees or running agents that
-  have no open card. **Track as card** adds the branch to Doing. **Ignore branch**
+  have no open card. A branch whose agent carries a ref the Board would link
+  is not listed: creator passes the board's controllers (or the person made
+  it) and the card has room. One it refuses — an outside creator, a full card —
+  stays listed. **Track as card** adds the branch to Doing. **Ignore branch**
   hides its current tip on this workspace's Board. Use **Show ignored branches**
   and **Restore branch** to bring it back. A new commit also brings it back.
   This strip needs a host with the work-stream read.
@@ -71,7 +74,9 @@ agent and its branch when a controller or the person created the agent, or
 when the board has no controller list. Backlog and Ready cards move to
 Doing. Decision cards and cards in other columns keep their stage. The
 work-stream snapshot catches up if the Board missed the start. A branch
-without a matching card can still show up in **Unlinked work**.
+whose agent carries a ref the Board would link is hidden from
+**Unlinked work**; one it refuses (outside creator, full card) stays listed
+so the controller sees work the Board will not track.
 
 `board link` with `kind: agent` also looks up the agent's branch in the
 card's workspace. A controller who links an agent that is already running
