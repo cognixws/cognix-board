@@ -98,12 +98,12 @@ const places = await doors.use("places");
 const attach = await doors.use("attach");
 
 // The host's language (0.23.0): COGNIX[WS] puts it on this page's <html
-// lang> (hostContext.locale), so the page names host things as the app
-// does. Only the names the host owns are translated; the Board's own copy
-// is English.
+// data-host-locale> (hostContext.locale), so the page names host things as
+// the app does. Only the names the host owns are translated; the Board's
+// own copy is English, and its lang stays "en".
 const CATALOG = { "pt-BR": { "ws.personal.name": "Pessoal" }, es: { "ws.personal.name": "Personal" } };
-const t = (key, en) => { const lang = document.documentElement.lang || "en"; const cat = CATALOG[lang] || CATALOG[lang.split("-")[0]]; return (cat && cat[key]) || en; };
-new MutationObserver(() => render()).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+const t = (key, en) => { const lang = document.documentElement.dataset.hostLocale || "en"; const cat = CATALOG[lang] || CATALOG[lang.split("-")[0]]; return (cat && cat[key]) || en; };
+new MutationObserver(() => render()).observe(document.documentElement, { attributes: true, attributeFilter: ["data-host-locale"] });
 // The built-in Personal workspace has a board too, named the way the
 // sidebar names it, and no repository behind it.
 const PERSONAL_ID = "ws_free";
@@ -771,7 +771,7 @@ function popHTML() {
     const copy = kind === "decide"
       ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
       : kind === "done"
-        ? [`What finished ${esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }))}?`, "Personal has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.", "Paid the invoice", "Mark done", "What finished it"]
+        ? [`What finished ${esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }))}?`, `${esc(t("ws.personal.name", "Personal"))} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"]
         : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
     out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${copy[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${copy[0]}</h3><p>${copy[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${copy[2]}" aria-label="${copy[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${copy[3]}</button></div></div>`;
   }
@@ -926,9 +926,11 @@ const askDone = (id, x, y) => { const c = byId(id); if (c) ask(isDecision(c) ? "
 function commitAsk() {
   const v = S.askText.trim(), { kind, id } = S.ask;
   if (kind === "merge" && !MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
-  if ((kind === "decide" || kind === "done") && !v) { S.askError = kind === "done" ? "Say what finished it first." : "Write the answer first."; S.ask.focus = true; render(); return; }
+  // What finished it, with or without the done: the rule reads.
+  const said = kind === "done" ? v.replace(/^done:\s*/i, "").trim() : v;
+  if ((kind === "decide" || kind === "done") && !said) { S.askError = kind === "done" ? "Say what finished it first." : "Write the answer first."; S.ask.focus = true; render(); return; }
   S.ask = null; S.focusCard = id;
-  moveCard(id, "done", kind === "decide" ? "decided: " + v : kind === "done" ? (/^done:/i.test(v) ? v : "done: " + v) : v);
+  moveCard(id, "done", kind === "decide" ? "decided: " + v : kind === "done" ? "done: " + said : v);
 }
 
 /* ── Drag ─────────────────────────────────────────────────── */

@@ -8,8 +8,15 @@
   get the board tools and their calls default to Personal's board.
 - Personal has no repository, and its board says so in its settings: it
   syncs no GitHub issues (a repository is refused there, and never moved
-  to it), no merge moves its cards, and a card closes in Done with what
-  finished it (`done: <outcome>`). A project board still needs the merge.
+  to it: when the cards from before 0.8.0 go to Personal, their repository
+  waits for the person to give it a board), no merge is watched on it, and
+  a card closes in Done with what finished it (`done: <outcome>`, any
+  case). A project board still needs the merge.
+- With the Board on in Personal and one project, the cards from before
+  0.8.0 still go to the project by themselves.
+- Personal's name follows the app's language through the page's
+  `data-host-locale` (COGNIX[WS]'s `hostContext.locale`); the page keeps
+  `lang="en"` for its own English copy.
 
 ## 0.22.0 (apiVersion 29)
 

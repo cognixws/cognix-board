@@ -26,7 +26,7 @@
 // missed in between can be recovered from streams and the ancestry poll.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { load, save, trustedLinks, boardSettings, mayControl, linkObservedWork, promoteStarted } from "./rules.mjs";
+import { load, save, trustedLinks, boardSettings, mayControl, linkObservedWork, promoteStarted, isPersonal } from "./rules.mjs";
 import { applyLandedBranch, mergeBranches } from "./intake.mjs";
 
 const NOTE_MAX = 300;
@@ -99,7 +99,7 @@ export function applyWork(store, ev, now, streams = []) {
     const revision = String(ev.revision || ev.tip || "");
     if (!/^[0-9a-f]{7,64}$/i.test(revision)) return 0;
     for (const board of Object.values(store.boards ?? {})) {
-      if (!ev.workspaceIds?.includes(board.workspace)) continue;
+      if (!ev.workspaceIds?.includes(board.workspace) || isPersonal(board)) continue;
       for (const card of Object.values(board.cards ?? {})) {
         // Older hosts still deliver single-branch merge facts.
         if (streams === null && mergeBranches(board, card).length > 1) continue;

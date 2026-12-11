@@ -188,7 +188,11 @@ export function tidyBoards(store, on, now = new Date().toISOString()) {
     if (b && (b.name !== w.name || b.workspace !== w.id)) { b.name = w.name; b.workspace = w.id; changed = true; }
   }
   const old = Object.keys(store.boards ?? {}).filter((k) => isLegacy(store.boards[k]));
-  if (old.length === 1 && on?.length === 1) { adopt(store, old[0], on[0], now); changed = true; }
+  // The one workspace the Board is on in takes the old board; Personal on
+  // beside one project does not count, so the project takes it as before.
+  const projects = (on ?? []).filter((w) => w.id !== "ws_free");
+  const target = on?.length === 1 ? on[0] : projects.length === 1 ? projects[0] : null;
+  if (old.length === 1 && target) { adopt(store, old[0], target, now); changed = true; }
   return changed;
 }
 

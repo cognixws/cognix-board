@@ -19,7 +19,7 @@ export const isDecision = (card) => (card.labels ?? []).includes("decision");
 // with what finished it, "done: <outcome>", where elsewhere a merge does.
 export const PERSONAL_ID = "ws_free";
 export const isPersonal = (board) => !!board && (board.workspace === PERSONAL_ID || board.id === PERSONAL_ID);
-export const DONE_RE = /^done:\s*\S+/;
+export const DONE_RE = /^done:\s*\S+/i;
 export const NO_REPO = "Personal has no repository, so its board syncs no GitHub issues.";
 
 // Who controls cards. The setting `controllers` names agents by id, the one
@@ -244,6 +244,18 @@ export function adopt(store, from, ws, now = new Date().toISOString()) {
   delete store.boards[from];
   store.boards[ws.id] = board;
   store.adopted = { board: ws.id, name: board.name, cards: count(old), at: now };
+  // Personal has no repository: a repository the old board synced does not
+  // follow its cards there; it waits for the person to give it a board, as
+  // after the move to each board's settings.
+  const repo = String(board.settings?.github_repo ?? "").trim();
+  if (isPersonal(board) && repo) {
+    board.settings.github_repo = "";
+    delete board.sync;
+    store.settingsMoved = { ...(store.settingsMoved ?? { at: now, from: "install", copied: [] }), repo };
+    delete store.settingsMoved.repoBoard;
+    if (store.sync?.github) delete store.sync.github.board;
+    return board;
+  }
   if (store.sync?.github && (!store.sync.github.board || store.sync.github.board === from)) store.sync.github.board = ws.id;
   if (store.settingsMoved?.repoBoard === from) store.settingsMoved.repoBoard = ws.id;
   return board;
@@ -380,7 +392,8 @@ export function trustedLinks(board, card) {
 }
 
 export function mergeQuestion(board, card) {
-  if (!MERGE_WATCH.includes(card.column)) return null;
+  // Personal has no repository: nothing of its board is watched for a merge.
+  if (!MERGE_WATCH.includes(card.column) || isPersonal(board)) return null;
   const links = trustedLinks(board, card);
   const branch = links.filter((l) => l.kind === "branch").at(-1)?.ref;
   const tip = card.mergeWatch?.tip || "";
