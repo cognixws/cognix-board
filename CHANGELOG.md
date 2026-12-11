@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.23.0 (apiVersion 29)
+
+- The built-in Personal workspace is a Board workspace: turn the Board on
+  there and pick it in the workspace picker, named as the app names it
+  ("Pessoal" in Portuguese) from the host's language. Agents in Personal
+  get the board tools and their calls default to Personal's board.
+- Personal has no repository, and its board says so in its settings: it
+  syncs no GitHub issues (a repository is refused there, and never moved
+  to it), no merge moves its cards, and a card closes in Done with what
+  finished it (`done: <outcome>`). A project board still needs the merge.
+
 ## 0.22.0 (apiVersion 29)
 
 - Message the controller who started live work on an unlinked branch

@@ -198,6 +198,7 @@ workspace already has cards of its own, the larger set keeps its numbers.
 - Claim with lease; the holder renews by claiming again; an expired lease frees the card by itself.
 - Doing column capped at the board's `wip_limit` (default 2).
 - `done` needs `reason: merge <revision>` — an observed merge closes cards. A card labelled `decision` closes with `decided: <answer>` instead.
+- The Personal board (host workspace `ws_free`, marked `personal` by the host's workspaces door) has no repository: `done: <outcome>` closes its cards too, it syncs no GitHub repository (saving or placing one is refused, a stored one is never read) and the install-wide repository is never moved to it. Tools called by an agent in Personal default to its board; `board: "Personal"`, `"Pessoal"` or `"ws_free"` name it.
 - `create` is idempotent per external source id.
 - A board's `controllers` (agent ids, empty by default) names the agents
   that control its cards: only they `create`, `claim`, `move` and

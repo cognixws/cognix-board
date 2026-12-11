@@ -164,7 +164,7 @@ let agentsCache = { at: 0, map: null };
 // The workspaces the Board is on in, by id and name (workspaces:read). Each
 // has its own board. Kept a few seconds so a page that polls does not make
 // the host list them every time; null when the host did not answer.
-export const onWorkspaces = (list) => (list ?? []).filter((w) => w.extensionOn).map((w) => ({ id: w.id, name: w.name || w.id }));
+export const onWorkspaces = (list) => (list ?? []).filter((w) => w.extensionOn).map((w) => ({ id: w.id, name: w.name || w.id, ...(w.personal ? { personal: true } : {}) }));
 const WORKSPACES_MS = 15000;
 let workspacesCache = { at: 0, list: null };
 

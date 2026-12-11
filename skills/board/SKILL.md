@@ -35,7 +35,9 @@ another human, marked on every card you read.
    Doing, Review or Blocked is watched when it names a branch (`link`
    with `kind: branch`) or an agent (`kind: agent`, by id or exact name,
    the agent whose own branch lands the work); with neither, nothing is
-   watched and a person or controller moves it.
+   watched and a person or controller moves it. On the Personal board
+   (the built-in workspace with no folder and no repository) no merge can
+   be observed: close a card there with `reason: done: <what finished it>`.
 
 ## A board with controllers
 

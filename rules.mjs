@@ -13,6 +13,14 @@ export const MERGE_RE = /^merge\s+\S+/;
 // closes with that answer instead of a merge.
 export const DECIDED_RE = /^decided:\s*\S+/;
 export const isDecision = (card) => (card.labels ?? []).includes("decision");
+// The built-in Personal workspace (COGNIX[WS] ws_free, 0.23.0) has a board
+// like any workspace, but no folder and so no git repository: no branch of
+// it can merge and no GitHub repository syncs into it. A card there closes
+// with what finished it, "done: <outcome>", where elsewhere a merge does.
+export const PERSONAL_ID = "ws_free";
+export const isPersonal = (board) => !!board && (board.workspace === PERSONAL_ID || board.id === PERSONAL_ID);
+export const DONE_RE = /^done:\s*\S+/;
+export const NO_REPO = "Personal has no repository, so its board syncs no GitHub issues.";
 
 // Who controls cards. The setting `controllers` names agents by id, the one
 // thing a tool call carries about its caller (a name is not unique and the
@@ -66,7 +74,7 @@ const asList = (v) => (Array.isArray(v) ? [...new Set(v.map(String).map((x) => x
 export function boardSettings(board) {
   const s = board?.settings ?? {};
   return {
-    github_repo: REPO_RE.test(String(s.github_repo ?? "").trim()) ? String(s.github_repo).trim() : "",
+    github_repo: !isPersonal(board) && REPO_RE.test(String(s.github_repo ?? "").trim()) ? String(s.github_repo).trim() : "",
     controllers: asList(s.controllers),
     wip_limit: asWip(s.wip_limit ?? DEFAULTS.wip_limit),
     dispatch_template: String(s.dispatch_template ?? "").trim(),
@@ -139,7 +147,8 @@ function repoBoard(store, repo, on) {
   if (hits.length === 1) return hits[0];
   const old = Object.keys(store.boards).filter((k) => isLegacy(store.boards[k]));
   if (old.length === 1) return old[0];
-  return on.length === 1 ? on[0].id : null;
+  const repos = on.filter((w) => w.id !== PERSONAL_ID);
+  return repos.length === 1 ? repos[0].id : null;
 }
 
 // The person gives the waiting repository to one board.
@@ -147,6 +156,7 @@ export function placeRepo(store, key) {
   const repo = store.settingsMoved?.repo;
   if (!repo) throw new Error("No repository is waiting for a board.");
   if (!store.boards[key]) throw new Error("Choose a workspace the Board is on in.");
+  if (isPersonal(store.boards[key])) throw new Error(NO_REPO + " Choose a workspace with one.");
   const taken = Object.keys(store.boards).find((k) => k !== key && boardSettings(store.boards[k]).github_repo === repo);
   if (taken) throw new Error(`${store.boards[taken].name || taken}'s board already syncs ${repo}.`);
   store.boards[key].settings = { ...boardSettings(store.boards[key]), github_repo: repo };
@@ -160,6 +170,10 @@ export function saveSettings(store, key, input) {
   const board = store.boards[key];
   if (!board) throw new Error("There is no board here yet.");
   const next = cleanSettings(input, board.settings);
+  if (isPersonal(board)) {
+    if (next.github_repo) throw new Error(NO_REPO);
+    next.github_repo = "";
+  }
   const taken = next.github_repo && Object.keys(store.boards).find((k) => k !== key && boardSettings(store.boards[k]).github_repo === next.github_repo);
   if (taken) throw new Error(`${store.boards[taken].name || taken}'s board already syncs ${next.github_repo}. A repository's issues go to one board.`);
   const was = boardSettings(board).github_repo;
@@ -182,7 +196,9 @@ export function findBoard(store, ref) {
   if (store.boards[ref]) return ref;
   const want = String(ref).trim().toLowerCase();
   const hits = Object.keys(store.boards).filter((k) => String(store.boards[k].name ?? "").toLowerCase() === want);
-  return hits.length === 1 ? hits[0] : null;
+  if (hits.length === 1) return hits[0];
+  // Personal answers to the names the app gives it in each language.
+  return !hits.length && ["personal", "pessoal", "free", PERSONAL_ID].includes(want) && store.boards[PERSONAL_ID] ? PERSONAL_ID : null;
 }
 
 // Which board a call means: the one it names, else the board of the
@@ -506,6 +522,8 @@ export const ops = {
       const reason = String(args.reason ?? "");
       if (isDecision(card)) {
         if (!DECIDED_RE.test(reason) && !MERGE_RE.test(reason)) throw new Error("A decision card closes with its answer: pass reason as in decided: <answer>.");
+      } else if (isPersonal(board)) {
+        if (!DONE_RE.test(reason) && !MERGE_RE.test(reason)) throw new Error("Personal has no repository, so no merge closes its cards: pass reason as in done: <what finished it>.");
       } else if (!MERGE_RE.test(reason)) {
         throw new Error("Done needs an observed merge: pass reason as in merge <revision>.");
       }

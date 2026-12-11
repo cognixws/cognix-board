@@ -97,6 +97,20 @@ const places = await doors.use("places");
 // artifact of the board's workspace, and the card links it.
 const attach = await doors.use("attach");
 
+// The host's language (0.23.0): COGNIX[WS] puts it on this page's <html
+// lang> (hostContext.locale), so the page names host things as the app
+// does. Only the names the host owns are translated; the Board's own copy
+// is English.
+const CATALOG = { "pt-BR": { "ws.personal.name": "Pessoal" }, es: { "ws.personal.name": "Personal" } };
+const t = (key, en) => { const lang = document.documentElement.lang || "en"; const cat = CATALOG[lang] || CATALOG[lang.split("-")[0]]; return (cat && cat[key]) || en; };
+new MutationObserver(() => render()).observe(document.documentElement, { attributes: true, attributeFilter: ["lang"] });
+// The built-in Personal workspace has a board too, named the way the
+// sidebar names it, and no repository behind it.
+const PERSONAL_ID = "ws_free";
+const isPersonalId = (id) => id === PERSONAL_ID;
+const wsName = (w) => (isPersonalId(w.id) ? t("ws.personal.name", "Personal") : w.name);
+const personalOpen = () => isPersonalId(S.boardId);
+
 // What the person chose on this page, as opposed to D, what the store says.
 const S = { view: "board", boardId: null, q: "", open: null, doneOpen: false, tab: null, needsOpen: false,
   toast: null, ask: null, move: null, keysOpen: false, note: "", askText: "", askError: "",
@@ -134,16 +148,17 @@ const board = () => (D && D.boards && S.boardId ? D.boards[S.boardId] : null);
 function boardList() {
   if (!D) return [];
   const out = [], seen = {};
-  for (const w of D.workspaces || []) { out.push({ id: w.id, name: w.name }); seen[w.id] = true; }
-  for (const b of Object.values(D.boards || {})) if (!seen[b.id]) out.push({ id: b.id, name: b.workspace ? b.name : "No workspace", loose: !b.workspace });
+  for (const w of D.workspaces || []) { out.push({ id: w.id, name: wsName(w) }); seen[w.id] = true; }
+  for (const b of Object.values(D.boards || {})) if (!seen[b.id]) out.push({ id: b.id, name: b.workspace ? wsName(b) : "No workspace", loose: !b.workspace });
   return out;
 }
 const boardName = () => { const b = boardList().find((x) => x.id === S.boardId); return b ? b.name : ""; };
 // The cards no workspace has taken, and the workspaces that could.
 const looseBoard = () => (D ? Object.values(D.boards || {}).find((b) => !b.workspace) : null);
-const onWs = () => (D && Array.isArray(D.workspaces) ? D.workspaces : []);
-const wsPick = () => { const w = onWs(); return w.some((x) => x.id === S.wsPick) ? S.wsPick : w.some((x) => x.id === S.boardId) ? S.boardId : w[0] ? w[0].id : ""; };
-const wsSelect = (label) => `<select class="pc-select" id="bd-ws-pick" aria-label="${label}">${onWs().map((w) => `<option value="${esc(w.id)}" ${w.id === wsPick() ? "selected" : ""}>${esc(w.name)}</option>`).join("")}</select>`;
+// repoOnly leaves Personal out: it has no repository to take issues.
+const onWs = (repoOnly) => (D && Array.isArray(D.workspaces) ? D.workspaces.filter((w) => !(repoOnly && isPersonalId(w.id))) : []);
+const wsPick = (repoOnly) => { const w = onWs(repoOnly); return w.some((x) => x.id === S.wsPick) ? S.wsPick : w.some((x) => x.id === S.boardId) ? S.boardId : w[0] ? w[0].id : ""; };
+const wsSelect = (label, repoOnly) => `<select class="pc-select" id="bd-ws-pick" aria-label="${label}">${onWs(repoOnly).map((w) => `<option value="${esc(w.id)}" ${w.id === wsPick(repoOnly) ? "selected" : ""}>${esc(wsName(w))}</option>`).join("")}</select>`;
 const cards = () => { const b = board(); return b ? Object.values(b.cards || {}) : []; };
 const byId = (id) => { const b = board(); return b ? b.cards[id] : undefined; };
 // The open board's own settings, defaults filled by the process.
@@ -218,7 +233,7 @@ function needs() {
     else if (c.column === "ready") out.push({ id: c.id, order: 1, s, who: `<span>${places ? "Approving starts an agent on this card" : "The request is in your Inbox"}</span>`, btn: places ? "Open Inbox" : "", act: "inbox" });
     else if (c.column === "doing" && s.word === "Claim expired") out.push({ id: c.id, order: 4, s, who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
     else if (c.column === "doing") { const w = workerOf(c); out.push({ id: c.id, order: 2, s, who: `${mark(w)}<span>${places ? esc(w.name) + " is waiting for your answer" : "Answer in " + esc(w.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" }); }
-    else if (c.column === "review") { const w = workerOf(c); out.push({ id: c.id, order: 3, s, who: w ? `${mark(w)}<span>${esc(w.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: "Mark merged", act: "merge" }); }
+    else if (c.column === "review") { const w = workerOf(c); out.push({ id: c.id, order: 3, s, who: w ? `${mark(w)}<span>${esc(w.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: personalOpen() ? "Mark done" : "Mark merged", act: "merge" }); }
   }
   return out.sort((x, y) => x.order - y.order);
 }
@@ -278,6 +293,7 @@ function doneHow(c) {
   if (h.event === "closed upstream") return `<span class="bd-row-how">Closed on GitHub</span>`;
   const why = h.event.slice(15), rev = MERGED.exec(why);
   if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
+  if (/^done:\s*/i.test(why)) return `<span class="bd-row-how">${esc(why.replace(/^done:\s*/i, ""))}</span>`;
   return DECIDED_RE.test(why) ? `<span class="bd-row-how">Decided</span>` : `<span class="bd-row-how is-code">${esc(why)}</span>`;
 }
 // A Done row: the title, then how it got there and when.
@@ -447,7 +463,7 @@ function bannerHTML() {
   // The repository the install synced before each board had its own, when
   // nothing said which board it belongs to.
   const waiting = D.settingsMoved && D.settingsMoved.repo;
-  if (waiting && onWs().length) return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues from ${esc(waiting)} need a board</b><span>Each board now has its own repository, so choose the board that gets these issues.</span></div>${wsSelect("Workspace for the issues")}<button class="bd-btn" type="button" data-act="syncboard">Send issues</button></div>`;
+  if (waiting && onWs(true).length) return `<div class="bd-banner has-pick" role="status">${icon("alert")}<div class="bd-banner-text"><b>GitHub issues from ${esc(waiting)} need a board</b><span>Each board now has its own repository, so choose the board that gets these issues.</span></div>${wsSelect("Workspace for the issues", true)}<button class="bd-btn" type="button" data-act="syncboard">Send issues</button></div>`;
   // Said once: the install's settings now live on each board.
   const sm = D.settingsMoved;
   if (sm && sm.copied && sm.copied.length && sm.at !== S.movedSeen) return `<div class="bd-banner is-note" role="status">${icon("info")}<div class="bd-banner-text"><b>Each board has its own settings now</b><span>Board copied its old settings to ${boardList().filter((b) => !b.loose).length === 1 ? "this board" : "every board"}. Change them with ${icon("gear", "bd-inline-i")} beside the title.</span></div><button class="bd-btn" type="button" data-act="moved-ok">OK</button></div>`;
@@ -555,7 +571,7 @@ function say(e, h) {
   const m = e.match(/^moved to (\w+)(?:: (.*))?$/s);
   const rev = m && m[1] === "done" && m[2] ? MERGED.exec(m[2]) : null;
   if (rev) return h && h.observed ? `moved it to Done when its branch merged (${shortRev(rev[1])})` : `moved it to Done, merged (${shortRev(rev[1])})`;
-  if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2]})` : ""}`;
+  if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2].replace(/^done:\s*/i, "")})` : ""}`;
   return e;
 }
 function issueURL(c) {
@@ -670,8 +686,8 @@ function settingsHTML() {
   return `<div class="bd-scrim ${still}" data-act="set-close"></div><aside class="bd-drawer bd-settings ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-labelledby="bd-s-title"><div class="bd-d-head"><h2 class="bd-s-title" id="bd-s-title">${esc(name)} board settings</h2><button class="bd-btn is-icon is-quiet" type="button" data-act="set-close" aria-label="Close">${icon("x")}</button></div>
 <form class="bd-d-scroll bd-s-form" id="bd-s-form" novalidate data-keep="settings">
 <section class="bd-d-sec"><h3 class="bd-d-label">GitHub</h3>
-<label class="bd-f"><span>Repository</span><input class="bd-input" id="bd-s-repo" data-set="github_repo" value="${esc(f.github_repo)}" placeholder="owner/repo" autocomplete="off" spellcheck="false" aria-describedby="${errAt("repo") ? "bd-s-err " : ""}bd-s-repo-h" ${errAt("repo") ? 'aria-invalid="true"' : ""}></label>${errAt("repo") ? fieldErr() : ""}
-<p class="bd-s-help" id="bd-s-repo-h">Its issues become cards on this board, and notes go back to them. Leave it empty to sync nothing here.</p>${sync}</section>
+${personalOpen() ? `<p class="bd-s-help" id="bd-s-repo-h">${esc(name)} has no repository, so this board syncs no GitHub issues and no merge moves its cards to Done: close a card with what finished it.</p>` : `<label class="bd-f"><span>Repository</span><input class="bd-input" id="bd-s-repo" data-set="github_repo" value="${esc(f.github_repo)}" placeholder="owner/repo" autocomplete="off" spellcheck="false" aria-describedby="${errAt("repo") ? "bd-s-err " : ""}bd-s-repo-h" ${errAt("repo") ? 'aria-invalid="true"' : ""}></label>${errAt("repo") ? fieldErr() : ""}
+<p class="bd-s-help" id="bd-s-repo-h">Its issues become cards on this board, and notes go back to them. Leave it empty to sync nothing here.</p>${sync}`}</section>
 <section class="bd-d-sec"><h3 class="bd-d-label">Agents</h3>
 <label class="bd-f"><span>Agents that control cards</span><input class="bd-input" id="bd-s-ctl" data-set="controllers" value="${esc(Array.isArray(f.controllers) ? f.controllers.join(", ") : f.controllers)}" placeholder="Every agent" autocomplete="off" spellcheck="false" aria-describedby="bd-s-ctl-h"></label>
 <p class="bd-s-help" id="bd-s-ctl-h">Agent ids, separated by commas. Only these agents create and move cards here; the others can only write notes. Empty lets every agent.</p>
@@ -690,7 +706,7 @@ const fieldErr = () => `<p class="bd-s-fielderr" id="bd-s-err" role="alert">${ic
 function openSettings() {
   if (!D || !S.boardId || failed) return;
   S.open = null; S.move = null; S.ask = null; S.keysOpen = false;
-  S.setOpen = true; S.form = { ...bset() }; S.formErr = ""; S.setFocus = "#bd-s-repo";
+  S.setOpen = true; S.form = { ...bset() }; S.formErr = ""; S.setFocus = personalOpen() ? "#bd-s-ctl" : "#bd-s-repo";
   render();
   // The templates a ready card can start, read once per page.
   if (S.templates === undefined) call("/templates").then((r) => { S.templates = Array.isArray(r.templates) ? r.templates : null; }, () => { S.templates = null; }).then(() => { if (S.setOpen) render(); });
@@ -752,10 +768,12 @@ function popHTML() {
   let out = "";
   if (S.ask) {
     const { x, y, kind } = S.ask, still = shown.ask ? "is-still" : "";
-    const t = kind === "decide"
+    const copy = kind === "decide"
       ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
-      : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
-    out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${t[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${t[0]}</h3><p>${t[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${t[2]}" aria-label="${t[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${t[3]}</button></div></div>`;
+      : kind === "done"
+        ? ["What finished it?", "Personal has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.", "Paid the invoice", "Mark done", "What finished it"]
+        : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
+    out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${copy[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${copy[0]}</h3><p>${copy[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${copy[2]}" aria-label="${copy[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${copy[3]}</button></div></div>`;
   }
   if (S.move) {
     const c = byId(S.move.id);
@@ -767,7 +785,7 @@ function popHTML() {
     if (!open.some((c) => c.id === L.card) && byId(L.card)) open.unshift(byId(L.card));
     const names = D && D.agents ? [...new Set(Object.values(D.agents).map((a) => a.name).filter(Boolean))] : [];
     const pickCard = L.fromGroup && open.length > 1 ? `<label class="bd-f"><span>Card</span><select class="pc-select bd-input" id="bd-lp-card">${open.map((c) => `<option value="${esc(c.id)}" ${c.id === L.card ? "selected" : ""}>${esc(label(c))} · ${esc(c.title)}</option>`).join("")}</select></label>` : `<p class="bd-lp-card"><span class="bd-id">${esc(label(byId(L.card) || { id: L.card }))}</span> ${esc((byId(L.card) || {}).title || "")}</p>`;
-    out += `<div class="bd-pop bd-linkpick ${still}" role="dialog" data-state="open" aria-label="Link an agent" style="left:${L.x}px;top:${L.y}px;width:320px"><h3>Link an agent</h3><p>The card then shows the agent's state, and moves to Done when the agent's branch merges.</p>${pickCard}<label class="bd-f"><span>Agent</span><input class="bd-input" id="bd-lp-agent" maxlength="200" list="bd-lp-names" placeholder="Agent name or id" autocomplete="off" spellcheck="false" value="${esc(L.text)}" ${L.err ? 'aria-invalid="true" aria-describedby="bd-lp-err"' : ""}></label><datalist id="bd-lp-names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist><p class="bd-err" id="bd-lp-err" role="alert" style="margin:6px 0 0">${esc(L.err)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="link-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="link-ok" ${L.saving ? 'aria-disabled="true"' : ""}>${L.saving ? "Linking…" : "Link"}</button></div></div>`;
+    out += `<div class="bd-pop bd-linkpick ${still}" role="dialog" data-state="open" aria-label="Link an agent" style="left:${L.x}px;top:${L.y}px;width:320px"><h3>Link an agent</h3><p>${personalOpen() ? "The card then shows the agent's state." : "The card then shows the agent's state, and moves to Done when the agent's branch merges."}</p>${pickCard}<label class="bd-f"><span>Agent</span><input class="bd-input" id="bd-lp-agent" maxlength="200" list="bd-lp-names" placeholder="Agent name or id" autocomplete="off" spellcheck="false" value="${esc(L.text)}" ${L.err ? 'aria-invalid="true" aria-describedby="bd-lp-err"' : ""}></label><datalist id="bd-lp-names">${names.map((n) => `<option value="${esc(n)}"></option>`).join("")}</datalist><p class="bd-err" id="bd-lp-err" role="alert" style="margin:6px 0 0">${esc(L.err)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="link-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="link-ok" ${L.saving ? 'aria-disabled="true"' : ""}>${L.saving ? "Linking…" : "Link"}</button></div></div>`;
   }
   if (S.keysOpen) {
     const k = [["N", "New card"], ["/", "Filter"], ["Arrows", "Move between cards"], ["Space", "Open card"], ["M", "Move card to"], ["Esc", "Close"]];
@@ -902,14 +920,15 @@ function ask(kind, id, x, y) {
   S.move = null; S.keysOpen = false;
   render();
 }
-// Done asks for the merge that shipped the card, or the answer to a decision.
-const askDone = (id, x, y) => { const c = byId(id); if (c) ask(isDecision(c) ? "decide" : "merge", id, x, y); };
+// Done asks for the merge that shipped the card, or the answer to a
+// decision; on Personal, which has no repository, what finished it.
+const askDone = (id, x, y) => { const c = byId(id); if (c) ask(isDecision(c) ? "decide" : personalOpen() ? "done" : "merge", id, x, y); };
 function commitAsk() {
   const v = S.askText.trim(), { kind, id } = S.ask;
   if (kind === "merge" && !MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
-  if (kind === "decide" && !v) { S.askError = "Write the answer first."; S.ask.focus = true; render(); return; }
+  if ((kind === "decide" || kind === "done") && !v) { S.askError = kind === "done" ? "Say what finished it first." : "Write the answer first."; S.ask.focus = true; render(); return; }
   S.ask = null; S.focusCard = id;
-  moveCard(id, "done", kind === "decide" ? "decided: " + v : v);
+  moveCard(id, "done", kind === "decide" ? "decided: " + v : kind === "done" ? (/^done:/i.test(v) ? v : "done: " + v) : v);
 }
 
 /* ── Drag ─────────────────────────────────────────────────── */
@@ -1062,7 +1081,7 @@ function act(name, el) {
     }
     case "inbox": { const c = byId(id), h = c ? [...history(c)].reverse().find((x) => String(x.event).startsWith("dispatch: filed")) : null; go(places.inbox(h && h.inbox ? h.inbox : undefined)); break; }
     case "adopt": chooseWorkspace("/adopt", (name) => "Cards moved to " + name, true); break;
-    case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false); break;
+    case "syncboard": chooseWorkspace("/sync-board", (name) => "Issues go to " + name, false, true); break;
     case "adopted-ok": S.adoptSeen = D && D.adopted ? D.adopted.at : null; if (pageState && S.adoptSeen) pageState.set("adopted-seen", S.adoptSeen).catch(() => {}); render(); break;
     case "settings": go(places.settings()); render(); break;
     case "board-settings": openSettings(); break;
@@ -1172,8 +1191,8 @@ root.addEventListener("change", (e) => {
 });
 // The person's choice of a workspace: for the cards no workspace has, or for
 // the repository's issues. The page then opens that workspace's board.
-async function chooseWorkspace(path, said, seen) {
-  const id = wsPick(), w = onWs().find((x) => x.id === id);
+async function chooseWorkspace(path, said, seen, repoOnly) {
+  const id = wsPick(repoOnly), w = onWs(repoOnly).find((x) => x.id === id);
   if (!w) return;
   try {
     await call(path, { workspace: id });
@@ -1181,7 +1200,7 @@ async function chooseWorkspace(path, said, seen) {
     await refresh(true);
     // The person just moved the cards: the page does not tell them again.
     if (seen && D && D.adopted) { S.adoptSeen = D.adopted.at; if (pageState) pageState.set("adopted-seen", S.adoptSeen).catch(() => {}); }
-    toast(said(w.name));
+    toast(said(wsName(w)));
   } catch (e) { toast(e.message); }
   render();
 }

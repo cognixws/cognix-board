@@ -48,7 +48,7 @@ Version 0.22.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 
 ## What agents do with it
 
-Agents get the `board` tools in the workspaces where the Board is on:
+Agents get the `board` tools in the workspaces where the Board is on, the built-in Personal workspace included (it has no repository, so it syncs no GitHub issues and its cards close with what finished them instead of a merge):
 
 | Tool | Does |
 |---|---|

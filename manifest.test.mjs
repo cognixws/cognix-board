@@ -35,7 +35,7 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.22.0");
+  assert.equal(m.version, "0.23.0");
 });
 
 test("edit takes priority, labels and blockedBy; create and link describe work-ref linking", () => {
