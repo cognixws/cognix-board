@@ -318,6 +318,10 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-row-how { font-size: var(--pc-fs-label); color: inherit; white-space: nowrap; flex: none; }
 .bd-row-how.is-code { font-family: var(--pc-font-code); }
 .bd-row-when::before { content: "· "; }
+/* What finished a Personal card is the person's own words: it gives way to
+   the time, cut with an ellipsis, whole in its title. */
+.bd-row-how.is-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.bd-row-when { flex: none; }
 /* The Done track is narrow: the word stays (Merged, Decided), the commit
    is in the card. */
 @container bdlane (max-width: 300px) { .bd-row-how .is-code, .bd-row-how.is-code { display: none; } }

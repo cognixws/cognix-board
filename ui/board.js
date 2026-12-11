@@ -293,7 +293,7 @@ function doneHow(c) {
   if (h.event === "closed upstream") return `<span class="bd-row-how">Closed on GitHub</span>`;
   const why = h.event.slice(15), rev = MERGED.exec(why);
   if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
-  if (/^done:\s*/i.test(why)) return `<span class="bd-row-how">${esc(why.replace(/^done:\s*/i, ""))}</span>`;
+  if (/^done:\s*/i.test(why)) { const said = why.replace(/^done:\s*/i, ""); return `<span class="bd-row-how is-said" title="${esc(said)}">${esc(said)}</span>`; }
   return DECIDED_RE.test(why) ? `<span class="bd-row-how">Decided</span>` : `<span class="bd-row-how is-code">${esc(why)}</span>`;
 }
 // A Done row: the title, then how it got there and when.
@@ -771,7 +771,7 @@ function popHTML() {
     const copy = kind === "decide"
       ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
       : kind === "done"
-        ? ["What finished it?", "Personal has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.", "Paid the invoice", "Mark done", "What finished it"]
+        ? [`What finished ${esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }))}?`, "Personal has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.", "Paid the invoice", "Mark done", "What finished it"]
         : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
     out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${copy[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${copy[0]}</h3><p>${copy[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${copy[2]}" aria-label="${copy[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${copy[3]}</button></div></div>`;
   }
