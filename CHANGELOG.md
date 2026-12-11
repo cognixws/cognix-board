@@ -14,9 +14,11 @@
   case). A project board still needs the merge.
 - With the Board on in Personal and one project, the cards from before
   0.8.0 still go to the project by themselves.
-- One GitHub issue keeps one card: an issue whose card is already on
-  another board (cards that went to Personal before the repository got a
-  board) is updated there, not imported twice.
+- One GitHub issue keeps one card: an issue whose card is already on any
+  other board (cards that went to Personal before the repository got a
+  board, or a repository moved from one board to another) is updated
+  where its card is, not imported twice. Notes on such a card are not
+  posted back to the issue by the new board's sync.
 - Personal's name follows the app's language through the page's
   `data-host-locale` (COGNIX[WS]'s `hostContext.locale`); the page keeps
   `lang="en"` for its own English copy.
