@@ -124,7 +124,10 @@ export function moveSettings(store, old, on, now = new Date().toISOString()) {
   const repo = REPO_RE.test(String(v.github_repo ?? "").trim()) ? String(v.github_repo).trim() : "";
   const moved = { at: now, from: "install", copied };
   if (repo) {
-    const target = repoBoard(store, repo, on);
+    // Personal has no repository: the repository waits for the person
+    // rather than going to its board.
+    const found = repoBoard(store, repo, on);
+    const target = found && !isPersonal(store.boards[found]) ? found : null;
     const g = store.sync?.github ?? {};
     if (target) {
       store.boards[target].settings.github_repo = repo;

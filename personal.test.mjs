@@ -4,6 +4,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { ops, findBoard, boardOf, boardSettings, saveSettings, placeRepo, moveSettings, newBoard, adopt, mergeQuestion, PERSONAL_ID, isPersonal, NO_REPO } from "./rules.mjs";
 import { applyWork } from "./work.mjs";
+import { syncStore } from "./github.mjs";
 import { runTool } from "./tools.mjs";
 import { onWorkspaces, tidyBoards } from "./process.mjs";
 
@@ -141,4 +142,28 @@ test("no merge is watched or applied on Personal's board", () => {
   applyWork(s, { type: "merge.landed", workspaceIds: [PERSONAL_ID, SITE], branch: "feat/x", tip: "a1b2c3d4", revision: "a1b2c3d4" }, NOW, []);
   assert.equal(s.boards[PERSONAL_ID].cards["001"].column, "review");
   assert.equal(s.boards[SITE].cards["001"].column, "done");
+});
+
+test("an install from 0.8.0 or before, on only in Personal: the old board's cards go there, the install's repository waits", () => {
+  const s = {
+    boards: { main: { id: "main", name: "main", cards: { "001": { id: "001", title: "issue", source: "github:o/r#1", column: "backlog", history: [], labels: [], blockedBy: [] } }, seq: 1 } },
+    sync: { github: { since: NOW, issues: 1 } },
+  };
+  const P = [{ id: PERSONAL_ID, name: "Personal", personal: true }];
+  tidyBoards(s, P, NOW); // the order the process runs them in
+  moveSettings(s, { github_repo: "o/r" }, P, NOW);
+  assert.ok(s.boards[PERSONAL_ID].cards["001"]);
+  assert.equal(s.boards[PERSONAL_ID].settings.github_repo, "");
+  assert.equal(s.boards[PERSONAL_ID].sync, undefined);
+  assert.equal(s.settingsMoved.repo, "o/r");
+  assert.equal(s.settingsMoved.repoBoard, undefined);
+});
+
+test("an issue whose card went to Personal is not imported again by the board that later syncs its repository", () => {
+  const s = store();
+  ops.create(s, { board: PERSONAL_ID, title: "old issue", source: "github:o/r#7" }, { agent: "board", person: true, now: NOW });
+  const counts = syncStore(s, "o/r", [{ number: 7, title: "old issue, renamed", state: "open", labels: [] }, { number: 8, title: "new", state: "open", labels: [] }], SITE, NOW);
+  assert.equal(counts.created, 1);
+  assert.deepEqual(Object.values(s.boards[SITE].cards).map((c) => c.source), ["github:o/r#8"]);
+  assert.equal(s.boards[PERSONAL_ID].cards["001"].title, "old issue, renamed");
 });

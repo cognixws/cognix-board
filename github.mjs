@@ -150,7 +150,11 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
       labels: names,
       updatedAt: issue.updated_at ?? now,
     };
-    let card = Object.values(board.cards).find((c) => c.source === source);
+    // One issue, one card: an issue whose card went to another board (the
+    // old board's cards went to Personal, its repository to a project
+    // later) is kept there, not imported twice.
+    let card = Object.values(board.cards).find((c) => c.source === source)
+      ?? Object.values(store.boards ?? {}).flatMap((b) => Object.values(b.cards ?? {})).find((c) => c.source === source);
     if (!card) {
       const id = nextId(board);
       card = {
