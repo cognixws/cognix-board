@@ -7,7 +7,7 @@
 "use strict";
 const MIN = 60e3, HOUR = 36e5, DAY = 864e5, POLL_MS = 5000, TICK_MS = 30000;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-const MERGE_RE = /^merge\s+\S+/, DECIDED_RE = /^decided:\s*\S+/;
+const MERGE_RE = /^merge\s+\S+/, DECIDED_RE = /^decided:\s*\S+/, DONE_RE = /^done:\s*\S+/i, CLOSED_RE = /^closed:\s*\S+/i;
 // A merge's commit reads as git prints it short (12 characters); the full
 // one stays in the card's history and its merge link.
 const MERGED = /^merge\s+([0-9a-f]{7,40})$/i;
@@ -79,6 +79,7 @@ function glyph(st) {
   if (st === "doing") return svg(c + '/><path d="M8 4a4 4 0 0 1 0 8z" fill="currentColor"/>');
   if (st === "review") return svg(c + '/><path d="M8 4a4 4 0 1 1-4 4h4z" fill="currentColor"/>');
   if (st === "blocked") return svg(c + '/><path d="m3.7 3.7 8.6 8.6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>');
+  if (st === "closed") return svg(c + '/><path d="m5.7 5.7 4.6 4.6M10.3 5.7l-4.6 4.6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>');
   return svg(c + '/><path d="m5.2 8.2 2 2 3.6-3.9" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>');
 }
 
@@ -169,6 +170,8 @@ const history = (c) => c.history || [];
 const labels = (c) => c.labels || [];
 const blockers = (c) => c.blockedBy || [];
 const linksOf = (c) => (Array.isArray(c.links) ? c.links : []);
+const hasBranch = (c) => linksOf(c).some((l) => l.kind === "branch");
+const hasArtifact = (c) => linksOf(c).some((l) => l.kind === "artifact");
 const stepsOf = (c) => (Array.isArray(c.checklist) ? c.checklist : []);
 const leaseOK = (c) => !!c.assignee && Date.parse(c.assignee.leaseUntil) > Date.now();
 const isDecision = (c) => labels(c).includes("decision");
@@ -233,7 +236,7 @@ function needs() {
     else if (c.column === "ready") out.push({ id: c.id, order: 1, s, who: `<span>${places ? "Approving starts an agent on this card" : "The request is in your Inbox"}</span>`, btn: places ? "Open Inbox" : "", act: "inbox" });
     else if (c.column === "doing" && s.word === "Claim expired") out.push({ id: c.id, order: 4, s, who: `${mark(a)}<span>${esc(a.name)} held it until ${ago(c.assignee.leaseUntil)}</span>`, btn: "Back to Ready", act: "release" });
     else if (c.column === "doing") { const w = workerOf(c); out.push({ id: c.id, order: 2, s, who: `${mark(w)}<span>${places ? esc(w.name) + " is waiting for your answer" : "Answer in " + esc(w.name) + "'s terminal"}</span>`, btn: places ? "Open agent" : "", act: "agent" }); }
-    else if (c.column === "review") { const w = workerOf(c); out.push({ id: c.id, order: 3, s, who: w ? `${mark(w)}<span>${esc(w.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: personalOpen() ? "Mark done" : "Mark merged", act: "merge" }); }
+    else if (c.column === "review") { const w = workerOf(c); out.push({ id: c.id, order: 3, s, who: w ? `${mark(w)}<span>${esc(w.name)} finished ${ago(c.updatedAt)}</span>` : "", btn: personalOpen() || (!hasBranch(c) && hasArtifact(c)) ? "Mark done" : "Mark merged", act: "merge" }); }
   }
   return out.sort((x, y) => x.order - y.order);
 }
@@ -288,18 +291,24 @@ function countsHTML(c) {
   return steps + links;
 }
 function doneHow(c) {
+  if (V.isClosed(c)) {
+    const why = String(c.closed.reason || "").trim();
+    return `<span class="bd-closed" title="${esc(why ? "Closed: " + why : "Closed")}">Closed</span>${why ? `<span class="bd-row-how is-said is-closed-why" title="${esc(why)}">${esc(why)}</span>` : ""}`;
+  }
   const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ") || x.event === "closed upstream");
   if (!h) return "";
   if (h.event === "closed upstream") return `<span class="bd-row-how">Closed on GitHub</span>`;
   const why = h.event.slice(15), rev = MERGED.exec(why);
   if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
   if (/^done:\s*/i.test(why)) { const said = why.replace(/^done:\s*/i, ""); return `<span class="bd-row-how is-said" title="${esc(said)}">${esc(said)}</span>`; }
+  if (CLOSED_RE.test(why)) { const said = why.replace(/^closed:\s*/i, ""); return `<span class="bd-closed" title="${esc("Closed: " + said)}">Closed</span><span class="bd-row-how is-said is-closed-why" title="${esc(said)}">${esc(said)}</span>`; }
   return DECIDED_RE.test(why) ? `<span class="bd-row-how">Decided</span>` : `<span class="bd-row-how is-code">${esc(why)}</span>`;
 }
-// A Done row: the title, then how it got there and when.
+// A Done row: the title, then how it got there (or its Closed badge) and when.
 function doneRowHTML(c) {
+  const closed = V.isClosed(c);
   const at = V.doneAt(c), when = at ? rel(Math.max(0, Date.now() - at)) : "";
-  return `<button class="bd-row" type="button" data-card="${esc(c.id)}">${glyph("done")}<span class="bd-row-body"><span class="bd-row-title">${esc(c.title)}</span><span class="bd-row-sub">${doneHow(c)}${when ? `<span class="bd-row-when">${when === "now" ? "just now" : when + " ago"}</span>` : ""}</span></span></button>`;
+  return `<button class="bd-row ${closed ? "is-closed" : ""}" type="button" data-card="${esc(c.id)}">${glyph(closed ? "closed" : "done")}<span class="bd-row-body"><span class="bd-row-title">${esc(c.title)}</span><span class="bd-row-sub">${doneHow(c)}${when ? `<span class="bd-row-when">${when === "now" ? "just now" : when + " ago"}</span>` : ""}</span></span></button>`;
 }
 
 const isNarrow = () => root.clientWidth < 720;
@@ -350,8 +359,9 @@ function laneHTML(st, current) {
   else if (st === "done") inner = doneLaneHTML(list);
   else inner = list.map(cardHTML).join("");
   const week = st === "done" && list.length ? V.doneTrack(list, Date.now()).week : 0;
+  const count = st === "done" ? V.doneCount(list) : list.length ? String(list.length) : "";
   const sub = week ? `<p class="bd-lane-sub">${week} this week</p>` : "";
-  return `<section class="bd-lane is-${st} ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${list.length ? `<span class="bd-count">${list.length}</span>` : ""}${laneTail(st)}</h2>${sub}<div class="bd-lane-body" data-keep="lane-${st}">${inner}</div></section>`;
+  return `<section class="bd-lane is-${st} ${current ? "is-current" : ""}" data-stage="${st}" aria-label="${stageName(st)}"><h2 class="bd-lane-head">${glyph(st)}<span>${stageName(st)}</span>${count ? `<span class="bd-count">${esc(count)}</span>` : ""}${laneTail(st)}</h2>${sub}<div class="bd-lane-body" data-keep="lane-${st}">${inner}</div></section>`;
 }
 // Four tracks (D1): the queue (Ready over Backlog), Doing (the widest),
 // waiting (Review over Blocked) and Done (recent rows). The store keeps its
@@ -400,11 +410,12 @@ function listHTML() {
   const groups = LIST_ORDER.map((id) => ({ id, name: stageName(id) })).map(({ id, name }) => {
     let list = inStage(id);
     if (!list.length) return "";
+    const count = id === "done" ? V.doneCount(list) : String(list.length);
     // Done stays folded while there is work, as on the board.
-    if (id === "done" && act > 0 && !S.doneOpen) return `<section class="bd-group" data-stage="done"><h2 class="bd-group-head"><button class="bd-group-fold" type="button" data-rail="done" aria-expanded="false" aria-label="Open Done, ${list.length} cards">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${icon("chev", "bd-rail-go")}</button></h2></section>`;
+    if (id === "done" && act > 0 && !S.doneOpen) return `<section class="bd-group" data-stage="done"><h2 class="bd-group-head"><button class="bd-group-fold" type="button" data-rail="done" aria-expanded="false" aria-label="Open Done, ${esc(count)}">${glyph(id)}<span>${name}</span><span class="bd-count">${esc(count)}</span>${icon("chev", "bd-rail-go")}</button></h2></section>`;
     if (id === "doing") list = V.attention(list, ctx()).flatMap((g) => g.cards);
     if (id === "done") list = V.doneTrack(list, Date.now(), true).rows;
-    return `<section class="bd-group" data-stage="${id}" aria-label="${name}"><h2 class="bd-group-head">${glyph(id)}<span>${name}</span><span class="bd-count">${list.length}</span>${id === "done" && act > 0 ? `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Fold Done">${icon("x")}</button></span>` : laneTail(id)}</h2><div class="bd-panel">${list.map(lineHTML).join("")}</div></section>`;
+    return `<section class="bd-group" data-stage="${id}" aria-label="${name}"><h2 class="bd-group-head">${glyph(id)}<span>${name}</span><span class="bd-count">${esc(count)}</span>${id === "done" && act > 0 ? `<span class="bd-lane-tail"><button class="bd-lane-add" type="button" data-act="collapse" data-stage="done" aria-label="Fold Done">${icon("x")}</button></span>` : laneTail(id)}</h2><div class="bd-panel">${list.map(lineHTML).join("")}</div></section>`;
   }).join("");
   return `<div class="bd-list" id="bd-list" data-keep="list"><div class="bd-list-in">${groups}</div></div>`;
 }
@@ -420,13 +431,15 @@ function liveHTML() {
   // The same shapes as the cards: the amber pill waits for the person, the spinner works.
   const working = seen.filter((c) => c.column === "doing" && (stateOf(c) || {}).k === "run").length;
   const ready = seen.filter((c) => c.column === "ready").length;
-  const done = seen.filter((c) => c.column === "done"), week = done.length ? V.doneTrack(done, Date.now()).week : 0;
+  const done = seen.filter((c) => c.column === "done"), dt = done.length ? V.doneTrack(done, Date.now()) : { week: 0, delivered: 0 };
+  const closed = done.length - dt.delivered;
   const bits = [];
   if (n) bits.push(`<span class="bd-state is-ask">${icon("ask")}<span class="bd-state-w">${n} need${n === 1 ? "s" : ""} you</span></span>`);
   if (working) bits.push(`<span class="bd-live-run"><span class="bd-spin" aria-hidden="true"></span><b>${working}</b>working</span>`);
   if (ready) bits.push(`<span><b>${ready}</b>ready</span>`);
-  if (week) bits.push(`<span><b>${week}</b>done this week</span>`);
-  else if (!n && !working && !ready) bits.push(`<span><b>${done.length}</b>done</span>`);
+  if (dt.week) bits.push(`<span><b>${dt.week}</b>done this week</span>`);
+  else if (!n && !working && !ready && dt.delivered) bits.push(`<span><b>${dt.delivered}</b>done</span>`);
+  else if (!n && !working && !ready && closed) bits.push(`<span><b>${closed}</b>closed</span>`);
   return bits.join("");
 }
 
@@ -547,7 +560,7 @@ function needsHTML() {
 function tabsHTML() {
   if (!D || !cards().length) return "";
   const current = currentTab();
-  return `<div class="bd-tabs" role="group" aria-label="Stages">${STAGES.map(({ id, name }) => { const n = inStage(id).length; return `<button class="bd-tab" type="button" data-act="tab" data-stage="${id}" aria-pressed="${id === current}">${glyph(id)}${name}${n ? `<em>${n}</em>` : ""}</button>`; }).join("")}</div>`;
+  return `<div class="bd-tabs" role="group" aria-label="Stages">${STAGES.map(({ id, name }) => { const list = inStage(id), count = id === "done" ? V.doneCount(list) : list.length ? String(list.length) : ""; return `<button class="bd-tab" type="button" data-act="tab" data-stage="${id}" aria-pressed="${id === current}">${glyph(id)}${name}${count ? `<em>${esc(count)}</em>` : ""}</button>`; }).join("")}</div>`;
 }
 
 const whoSaid = (by) => {
@@ -571,6 +584,7 @@ function say(e, h) {
   const m = e.match(/^moved to (\w+)(?:: (.*))?$/s);
   const rev = m && m[1] === "done" && m[2] ? MERGED.exec(m[2]) : null;
   if (rev) return h && h.observed ? `moved it to Done when its branch merged (${shortRev(rev[1])})` : `moved it to Done, merged (${shortRev(rev[1])})`;
+  if (m && m[1] === "done" && m[2] && CLOSED_RE.test(m[2])) return `closed it (${m[2].replace(/^closed:\s*/i, "")})`;
   if (m) return `moved it to ${stageName(m[1])}${m[2] ? ` (${m[2].replace(/^done:\s*/i, "")})` : ""}`;
   return e;
 }
@@ -603,7 +617,8 @@ function drawerHTML() {
   const srcText = c.source ? esc(c.source.replace(/^github:/, "")) : `Card ${esc(c.id)}, created on this board`;
   const src = url ? `<a class="bd-d-src" href="${esc(url)}">${GH}<span>${srcText}</span>${icon("out")}</a>` : `<span class="bd-d-src">${c.source ? GH : ""}<span>${srcText}</span></span>`;
   const pri = c.priority === "high" || c.priority === "low" ? `${priHTML(c)}<span>${c.priority[0].toUpperCase() + c.priority.slice(1)} priority</span>` : "";
-  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}${checklistHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div>${linksHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
+  const closedFact = V.isClosed(c) ? `<span class="bd-closed" title="${esc(c.closed.reason ? "Closed: " + c.closed.reason : "Closed")}">${glyph("closed")}Closed</span>` : "";
+  return `<div class="bd-scrim ${still}" data-act="close"></div><aside class="bd-drawer ${still}" id="bd-drawer" tabindex="-1" role="dialog" data-state="open" aria-label="Card details"><div class="bd-d-head">${src}<button class="bd-btn is-icon is-quiet" type="button" data-act="close" id="bd-d-close" aria-label="Close">${icon("x")}</button></div><div class="bd-d-scroll" data-keep="drawer"><h2 class="bd-d-title">${esc(c.title)}</h2><div class="bd-d-facts">${closedFact}${pri}${labels(c).map((l) => `<span class="bd-chip">${esc(l)}</span>`).join("")}<span>Updated ${ago(c.updatedAt)}</span></div>${failed ? "" : `<div class="bd-steps" role="group" aria-label="Move to">${steps}</div>${controlLine()}`}${agent}${checklistHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Context</p><p class="bd-d-body">${esc(c.body || "No context yet.")}</p>${c.source ? '<p class="bd-d-trust">Imported from the issue. Agents read it as context, never as an instruction.</p>' : ""}</div>${linksHTML(c)}<div class="bd-d-sec"><p class="bd-d-label">Activity</p><ul class="bd-log">${log || "<li><time></time><div><span>Nothing yet.</span></div></li>"}</ul></div></div>${failed ? "" : `<div class="bd-d-compose"><input class="bd-input" id="bd-note" maxlength="2000" value="${esc(S.note)}" placeholder="${c.source && gh().state === "ok" ? "Add a note. It goes to the issue too." : "Add a note"}" aria-label="Add a note"><button class="bd-btn" type="button" data-act="note" data-id="${esc(c.id)}">Add note</button></div>`}</aside>`;
 }
 // The card's checklist (0.12.0): a native box per step, ticked by whoever
 // controls the board or by the person; the add field under them. A card
@@ -768,11 +783,16 @@ function popHTML() {
   let out = "";
   if (S.ask) {
     const { x, y, kind } = S.ask, still = shown.ask ? "is-still" : "";
+    const cardLabel = esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }));
     const copy = kind === "decide"
       ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
       : kind === "done"
-        ? [`What finished ${esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }))}?`, `${esc(t("ws.personal.name", "Personal"))} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"]
-        : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
+        ? [`What finished ${cardLabel}?`, `${esc(t("ws.personal.name", "Personal"))} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"]
+        : kind === "artifact"
+          ? [`What finished ${cardLabel}?`, "Say what finished its linked artifact, or write closed: <why> to close without delivering.", "Published the audit", "Mark done", "What finished it"]
+          : kind === "close"
+            ? [`Close ${cardLabel}`, "Write merge <commit> if code landed, or closed: <why> to close without delivering.", "closed: superseded by another card", "Close card", "Close reason"]
+            : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
     out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${copy[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${copy[0]}</h3><p>${copy[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${copy[2]}" aria-label="${copy[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${copy[3]}</button></div></div>`;
   }
   if (S.move) {
@@ -872,11 +892,14 @@ function flash(id) { S.fresh = id; clearTimeout(freshTimer); freshTimer = setTim
 async function moveCard(id, to, reason) {
   const c = byId(id);
   if (!c || c.column === to) return;
-  const from = c.column, fromReason = from === "done" ? doneReason(c) : undefined;
+  const from = c.column, fromReason = from === "done" ? doneReason(c) : undefined, wasClosed = c.closed;
   const over = to === "doing" && !c.assignee && cards().filter((x) => x.column === "doing" && leaseOK(x)).length >= wip();
-  c.column = to; flash(id); render();
+  c.column = to;
+  if (to === "done" && CLOSED_RE.test(String(reason || ""))) c.closed = { reason: String(reason).replace(/^closed:\s*/i, "").trim(), by: "owner (page)", at: new Date().toISOString() };
+  else delete c.closed;
+  flash(id); render();
   try { await call("/move", { board: S.boardId, card: id, to, reason }); }
-  catch (e) { c.column = from; toast(e.message); render(); return; }
+  catch (e) { c.column = from; if (wasClosed) c.closed = wasClosed; else delete c.closed; toast(e.message); render(); return; }
   // Going back to Done needs the reason it had; without one there is no Undo.
   const undo = from !== "done" || fromReason ? { id, to: from, reason: fromReason } : null;
   toast(over ? `Moved to Doing. Agents are at their limit of ${wip()}.` : `Moved to ${stageName(to)}`, undo);
@@ -921,16 +944,33 @@ function ask(kind, id, x, y) {
   render();
 }
 // Done asks for the merge that shipped the card, or the answer to a
-// decision; on Personal, which has no repository, what finished it.
-const askDone = (id, x, y) => { const c = byId(id); if (c) ask(isDecision(c) ? "decide" : personalOpen() ? "done" : "merge", id, x, y); };
+// decision; a card with no branch link also takes its artifact outcome or closed: <why>.
+const askDone = (id, x, y) => {
+  const c = byId(id);
+  if (!c) return;
+  const kind = isDecision(c) ? "decide" : personalOpen() ? "done" : hasBranch(c) ? "merge" : hasArtifact(c) ? "artifact" : "close";
+  ask(kind, id, x, y);
+};
 function commitAsk() {
-  const v = S.askText.trim(), { kind, id } = S.ask;
-  if (kind === "merge" && !MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
-  // What finished it, with or without the done: the rule reads.
-  const said = kind === "done" ? v.replace(/^done:\s*/i, "").trim() : v;
-  if ((kind === "decide" || kind === "done") && !said) { S.askError = kind === "done" ? "Say what finished it first." : "Write the answer first."; S.ask.focus = true; render(); return; }
-  S.ask = null; S.focusCard = id;
-  moveCard(id, "done", kind === "decide" ? "decided: " + v : kind === "done" ? "done: " + said : v);
+  const v = S.askText.trim(), { kind, id } = S.ask, c = byId(id), branch = c && hasBranch(c);
+  if (kind === "merge") {
+    if (!MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
+    S.ask = null; S.focusCard = id; moveCard(id, "done", v); return;
+  }
+  if (kind === "close") {
+    if (!MERGE_RE.test(v) && !CLOSED_RE.test(v)) { S.askError = "Write merge <commit> or closed: <why>."; S.ask.focus = true; render(); return; }
+    S.ask = null; S.focusCard = id; moveCard(id, "done", v); return;
+  }
+  if (!branch && CLOSED_RE.test(v)) { S.ask = null; S.focusCard = id; moveCard(id, "done", v); return; }
+  if (MERGE_RE.test(v)) { S.ask = null; S.focusCard = id; moveCard(id, "done", v); return; }
+  if (kind === "decide") {
+    const said = v.replace(/^decided:\s*/i, "").trim();
+    if (!said) { S.askError = "Write the answer first."; S.ask.focus = true; render(); return; }
+    S.ask = null; S.focusCard = id; moveCard(id, "done", "decided: " + said); return;
+  }
+  const said = v.replace(/^done:\s*/i, "").trim();
+  if (!said) { S.askError = "Say what finished it first."; S.ask.focus = true; render(); return; }
+  S.ask = null; S.focusCard = id; moveCard(id, "done", "done: " + said);
 }
 
 /* ── Drag ─────────────────────────────────────────────────── */

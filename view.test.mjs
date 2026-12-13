@@ -192,3 +192,23 @@ test("Done shows the six most recent and counts this week", () => {
   assert.equal(d.week, 8);
   assert.equal(V.doneTrack(list, NOW, true).rows.length, 10);
 });
+
+test("Closed cards show in Done rows by close time but never count as delivered or done this week", () => {
+  const list = [
+    card("d1", "done", { history: [{ at: iso(-2 * HOUR), event: "moved to done: merge abc1234" }] }),
+    card("c1", "done", { closed: { reason: "abandoned", by: "lead", at: iso(-1 * HOUR) }, history: [{ at: iso(-1 * HOUR), event: "moved to done: closed: abandoned" }] }),
+    card("c2", "done", { closed: { reason: "split", by: "lead", at: iso(-30 * MIN) }, history: [{ at: iso(-30 * MIN), event: "moved to done: closed: split" }] }),
+    card("d2", "done", { history: [{ at: iso(-10 * DAY), event: "moved to done: done: published audit" }] }),
+  ];
+  assert.equal(V.isClosed(list[0]), false);
+  assert.equal(V.isClosed(list[1]), true);
+  const d = V.doneTrack(list, NOW);
+  assert.deepEqual(d.rows.map((c) => c.id), ["c2", "c1", "d1", "d2"]);
+  assert.equal(d.total, 4);
+  assert.equal(d.delivered, 2);
+  assert.equal(d.week, 1, "only d1 was delivered this week; c1 and c2 are closed");
+  assert.equal(V.doneCount(list), "2 · 2 closed");
+  assert.equal(V.doneCount([list[0], list[3]]), "2");
+  assert.equal(V.doneCount([list[1], list[2]]), "2 closed", "never says 0 or counts closed cards as Done");
+  assert.equal(V.doneCount([]), "");
+});

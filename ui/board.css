@@ -306,25 +306,30 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-slot { border-radius: var(--pc-radius-panel); border: 1.5px dashed var(--pc-border-strong); background: var(--bd-fill); }
 .bd-ghost { position: absolute; z-index: 40; margin: 0; pointer-events: none; transform: rotate(2.4deg) scale(1.02); box-shadow: 0 18px 40px rgb(0 0 0 / .42); cursor: grabbing; background: var(--bd-card); }
 
-/* Done rows: the title, then how it got there and when. */
+/* Done rows: the title, then how it got there and when. A card closed without
+   delivering wears a distinct Closed badge and × glyph. */
 .bd-row { display: flex; align-items: flex-start; gap: 8px; width: 100%; min-height: 44px; padding: 7px 10px; text-align: left; transition: background var(--bd-fast) var(--bd-ease); }
 .bd-row + .bd-row { border-top: 1px solid var(--bd-line); }
 .bd-row:hover { background: var(--bd-card-hover); }
 .bd-row:hover .bd-row-sub { color: var(--pc-text); }
 .bd-row .bd-glyph { color: var(--bd-muted); margin-top: 1px; }
+.bd-row.is-closed .bd-row-title { color: var(--bd-muted); }
+.bd-row.is-closed:hover .bd-row-title { color: var(--pc-text); }
+.bd-closed { display: inline-flex; align-items: center; gap: 4px; height: 18px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--pc-border-strong); background: var(--bd-fill-2); color: var(--pc-text); font-size: var(--pc-fs-label); font-weight: 600; line-height: 1; white-space: nowrap; flex: none; }
+.bd-closed .bd-glyph { width: 12px; height: 12px; color: var(--bd-muted); margin-top: 0; }
 .bd-row-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .bd-row-title { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.bd-row-sub { display: flex; gap: 6px; min-width: 0; font-size: var(--pc-fs-label); color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
+.bd-row-sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--pc-fs-label); color: var(--bd-muted); white-space: nowrap; overflow: hidden; }
 .bd-row-how { font-size: var(--pc-fs-label); color: inherit; white-space: nowrap; flex: none; }
 .bd-row-how.is-code { font-family: var(--pc-font-code); }
 .bd-row-when::before { content: "· "; }
-/* What finished a Personal card is the person's own words: it gives way to
+/* What finished a card or closed it is the caller's own words: it gives way to
    the time, cut with an ellipsis, whole in its title. */
 .bd-row-how.is-said { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .bd-row-when { flex: none; }
-/* The Done track is narrow: the word stays (Merged, Decided), the commit
-   is in the card. */
-@container bdlane (max-width: 300px) { .bd-row-how .is-code, .bd-row-how.is-code { display: none; } }
+/* The Done track is narrow: the word or badge stays (Merged, Decided, Closed),
+   the commit or close reason is in the card. */
+@container bdlane (max-width: 300px) { .bd-row-how .is-code, .bd-row-how.is-code, .bd-row-how.is-closed-why { display: none; } }
 .bd-row-how:empty + .bd-row-when::before { content: none; }
 
 /* Primary empty, no-results */
@@ -356,7 +361,7 @@ body { background: var(--pc-glass-ground, var(--pc-bg)); color: var(--pc-text); 
 .bd-line.is-alone .bd-line-title { grid-column: 3 / 5; }
 .bd-line.is-new { animation: bd-flash 1.2s var(--bd-ease); }
 .bd-line .bd-id { top: 0; }
-.bd-line-state { display: flex; min-width: 0; font-size: var(--pc-fs-label); }
+.bd-line-state { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: var(--pc-fs-label); overflow: hidden; }
 .bd-line-title { display: flex; align-items: center; gap: 6px; min-width: 0; font-weight: 600; }
 .bd-line-title > span:last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .bd-line-title .bd-pri-slot:empty { display: none; }
@@ -565,6 +570,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-board.is-wide { mask-image: none; }
   .bd-track { display: contents; }
   .bd-lane, .bd-lane.is-ready, .bd-lane.is-backlog { display: none; min-width: 0; min-height: 0; max-height: none; flex: none; }
+  .bd-board > .bd-lane.is-done { max-height: none; }
   .bd-lane.is-current { display: flex; }
   .bd-lane-sub { padding-top: 4px; margin-top: 0; }
   .bd-empty { min-width: 0; }

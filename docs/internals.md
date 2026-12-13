@@ -13,7 +13,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 25, 0.16.0): `board` capability (10 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
+| `picode-extension.json` | Manifest (apiVersion 29, 0.24.0): `board` capability (10 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
 | `execute.mjs` | The executor: hands each of the 10 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 10 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -197,7 +197,7 @@ workspace already has cards of its own, the larger set keeps its numbers.
 
 - Claim with lease; the holder renews by claiming again; an expired lease frees the card by itself.
 - Doing column capped at the board's `wip_limit` (default 2).
-- `done` needs `reason: merge <revision>` — an observed merge closes cards. A card labelled `decision` closes with `decided: <answer>` instead.
+- `done` requires `reason: merge <revision>` whenever a card carries any `branch` link — only an observed merge closes code work. A card labelled `decision` closes with `decided: <answer>` (or `closed: <why>` when it has no branch link). On a repository board, a card with no `branch` link and at least one `artifact` link also closes as delivered with `done: <outcome>`, and any card with no `branch` link closes without delivering with `closed: <why>` (`card.closed = { reason, by, at }`). Moving a closed card out of `done` (via `move`, `release`, or GitHub `reopened upstream`) clears `card.closed`, and linking a `branch` to a closed card is refused until reopened.
 - The Personal board (host workspace `ws_free`, marked `personal` by the host's workspaces door) has no repository: `done: <outcome>` closes its cards too, it syncs no GitHub repository (saving or placing one is refused, a stored one is never read) and the install-wide repository is never moved to it (adopting the old board into Personal leaves its repository waiting in `settingsMoved.repo`). No merge is watched on Personal (`mergeQuestion` answers null, `merge.landed` skips it). Tools called by an agent in Personal default to its board; `board: "Personal"`, `"Pessoal"` or `"ws_free"` name it.
 - `create` is idempotent per external source id.
 - A board's `controllers` (agent ids, empty by default) names the agents
@@ -310,3 +310,39 @@ explicit queue-full response (HTTP 429) permits a retry after the same
 30-second interval because the host rejected the message before storing it.
 Fresh candidates go first and retries are ordered by oldest attempt.
 The decision table and persistence checks run in `work.test.mjs`.
+
+## Closing cards without a merge (0.24.0)
+
+Cards that produce an artifact (a study, audit or report) or end without
+shipping (abandoned, split, duplicate) close without weakening the merge rule
+for code. Any `branch` link on the card locks closing to `merge <revision>`
+(or `decided: <answer>` on a decision card).
+
+| Board | Decision label | Branch link | Artifact link | Accepted reasons for `to: "done"` | State in `done` |
+|---|---|---|---|---|---|
+| Any (non-controller caller on a controlled board) | Any | Any | Any | Refused before card check (`control("move")`) | Unchanged |
+| Any | Yes | Yes | Any | `decided: <answer>`, `merge <rev>` | Delivered (`closed` absent) |
+| Any | Yes | No | Any | `decided: <answer>`, `merge <rev>`, `closed: <why>` | `closed:` sets `card.closed`; others clear it |
+| Personal (`ws_free`) | No | Yes | Any | `done: <outcome>`, `merge <rev>` | Delivered (`closed` absent) |
+| Personal (`ws_free`) | No | No | Any | `done: <outcome>`, `merge <rev>`, `closed: <why>` | `closed:` sets `card.closed`; others clear it |
+| Repository | No | Yes | No or Yes | `merge <rev>` only | Delivered (`closed` absent) |
+| Repository | No | No | Yes (≥ 1) | `merge <rev>`, `done: <outcome>`, `closed: <why>` | `closed:` sets `card.closed`; others clear it |
+| Repository | No | No | No | `merge <rev>`, `closed: <why>` | `closed:` sets `card.closed`; `merge` clears it |
+
+Closed cards (`card.closed = { reason, by, at }`, stored in `cards.extra`):
+
+- Render in the Done column with a `×`-circle glyph and **Closed** pill badge
+  (desktop, 390 px phone, List view and open drawer, dark and light themes).
+- Never count as delivered: `list` prints `[closed]` with `closed: <reason>`,
+  `BoardView.doneTrack` excludes them from `delivered` and `week` ("this week"),
+  `BoardView.doneCount` separates delivered from `N closed` without ever showing
+  `0`, and `nudge.mjs` / `intake.mjs` / `work.mjs` do not treat a closed card as
+  tracking or delivering a live branch.
+- Clear `card.closed` whenever moved out of `done` (`move`, `release`, or GitHub
+  `reopened upstream`) or later closed by a merge/outcome; `ops.link` refuses
+  adding a `branch` link while `card.closed` is set.
+- GitHub-synced cards (`source: "github:owner/repo#N"`): upstream close still
+  moves open cards to `done` with `closed upstream` (`Closed on GitHub`,
+  `card.closed` unset, as merged PRs also close issues), preserves `card.closed`
+  when already closed locally and closed upstream, and reopens to `backlog`
+  (clearing `card.closed`) on sync if the upstream issue is open.

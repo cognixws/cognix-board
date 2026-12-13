@@ -59,7 +59,7 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
     for (const row of streams ?? []) {
       if (row.workspaceId !== workspaceId || !row.branch || !row.agentId || !row.ref) continue;
       const card = board.cards?.[String(row.ref)];
-      if (!card) continue;
+      if (!card || card.closed) continue;
       if (row.creator != null && !mayControl(controllers, row.creator)) continue;
       const links = card.links ?? [];
       const wouldLink = (kind, ref) => {

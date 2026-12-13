@@ -20,6 +20,8 @@ export const isDecision = (card) => (card.labels ?? []).includes("decision");
 export const PERSONAL_ID = "ws_free";
 export const isPersonal = (board) => !!board && (board.workspace === PERSONAL_ID || board.id === PERSONAL_ID);
 export const DONE_RE = /^done:\s*\S+/i;
+export const CLOSED_RE = /^closed:\s*\S+/i;
+export const isClosed = (card) => !!card?.closed;
 export const NO_REPO = "Personal has no repository, so its board syncs no GitHub issues.";
 
 // Who controls cards. The setting `controllers` names agents by id, the one
@@ -271,6 +273,7 @@ export function leaseValid(card) {
 export function summary(card) {
   return {
     id: card.id, title: card.title, column: card.column,
+    ...(card.closed ? { closed: card.closed } : {}),
     priority: card.priority, labels: card.labels, source: card.source,
     assignee: card.assignee ? card.assignee.agent : null,
     blockedBy: card.blockedBy ?? [], updatedAt: card.updatedAt,
@@ -314,11 +317,14 @@ export function linkRef(kind, ref) {
   return kind === "merge" ? r.toLowerCase() : r;
 }
 export const linksOf = (card) => (Array.isArray(card?.links) ? card.links : []);
+export const hasBranchLink = (card) => linksOf(card).some((l) => l.kind === "branch");
+export const hasArtifactLink = (card) => linksOf(card).some((l) => l.kind === "artifact");
 
 // Door R supplies Git branch names directly, including names the manual
 // branch input does not accept. Repeated observations keep one link.
+// A card closed without a merge rejects observed work links while closed.
 export function linkObservedWork(board, card, kind, ref, title, who) {
-  if (!ref) return false;
+  if (!ref || card?.closed) return false;
   const links = linksOf(card);
   const at = links.findIndex((link) => link.kind === kind && link.ref === ref);
   if (at >= 0 && !adoptsWorkLink(board, links[at], who)) return false;
@@ -439,6 +445,7 @@ export function applyMerge(card, q, answer, now) {
 // the merge linked. Shared by the minute's read (applyMerge) and the work
 // door's merge.landed (work.mjs).
 export function landCard(card, branch, revision, now) {
+  delete card.closed;
   delete card.mergeWatch;
   delete card.landedBranches;
   delete card.observedOpenBranches;
@@ -522,6 +529,7 @@ export const ops = {
     const { board, card } = requireCard(store, args, who);
     card.assignee = null;
     card.column = "ready";
+    delete card.closed;
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "released", event: "released to ready" });
     return card;
@@ -534,17 +542,39 @@ export const ops = {
     control("move", who, boardOf(store, args.board, who?.workspace).board);
     const { board, card } = requireCard(store, args, who);
     if (!COLUMNS.includes(args.to)) throw new Error(`Unknown column ${args.to}: ${COLUMNS.join(", ")}.`);
+    let closing = null;
     if (args.to === "done") {
       const reason = String(args.reason ?? "");
+      const branch = hasBranchLink(card), artifact = hasArtifactLink(card);
+      const closedOk = !branch && CLOSED_RE.test(reason);
       if (isDecision(card)) {
-        if (!DECIDED_RE.test(reason) && !MERGE_RE.test(reason)) throw new Error("A decision card closes with its answer: pass reason as in decided: <answer>.");
+        if (!DECIDED_RE.test(reason) && !MERGE_RE.test(reason) && !closedOk) {
+          throw new Error(branch
+            ? "A decision card with a linked branch closes with its answer: pass reason as in decided: <answer> or merge <revision>."
+            : "A decision card closes with its answer: pass reason as in decided: <answer>, or closed: <why>.");
+        }
       } else if (isPersonal(board)) {
-        if (!DONE_RE.test(reason) && !MERGE_RE.test(reason)) throw new Error("Personal has no repository, so no merge closes its cards: pass reason as in done: <what finished it>.");
-      } else if (!MERGE_RE.test(reason)) {
-        throw new Error("Done needs an observed merge: pass reason as in merge <revision>.");
+        if (!DONE_RE.test(reason) && !MERGE_RE.test(reason) && !closedOk) {
+          throw new Error(branch
+            ? "Personal has no repository, so no merge closes its cards: pass reason as in done: <what finished it>."
+            : "Personal has no repository, so no merge closes its cards: pass reason as in done: <what finished it>, or closed: <why>.");
+        }
+      } else if (branch) {
+        if (!MERGE_RE.test(reason)) {
+          throw new Error("Done needs an observed merge: pass reason as in merge <revision>.");
+        }
+      } else if (artifact) {
+        if (!MERGE_RE.test(reason) && !DONE_RE.test(reason) && !closedOk) {
+          throw new Error("Done needs an observed merge, an artifact outcome, or a close reason: pass reason as in merge <revision>, done: <outcome>, or closed: <why>.");
+        }
+      } else if (!MERGE_RE.test(reason) && !closedOk) {
+        throw new Error("Done needs an observed merge or a close reason: pass reason as in merge <revision> or closed: <why>.");
       }
+      if (closedOk) closing = { reason: reason.replace(/^closed:\s*/i, "").trim(), by: agent, at: now };
     }
     card.column = args.to;
+    if (closing) card.closed = closing;
+    else delete card.closed;
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "moved", event: `moved to ${args.to}${args.reason ? `: ${args.reason}` : ""}`, to: args.to, ...(args.reason ? { reason: String(args.reason) } : {}) });
     return card;
@@ -596,6 +626,9 @@ export const ops = {
       card.updatedAt = now;
       card.history.push({ at: now, by: agent, kind: "unlink", event: `unlinked ${kind}: ${gone.title || ref}`, link: kind, ref });
       return card;
+    }
+    if (kind === "branch" && card.closed) {
+      throw new Error(`${card.id} is closed; move it out of Done before linking a branch.`);
     }
     let title = String(args.title ?? "").trim().slice(0, 200);
     if (kind === "agent") title = String(found.name || ref).slice(0, 200);

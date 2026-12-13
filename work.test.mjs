@@ -509,6 +509,27 @@ test("integrated work already followed by a Done card does not nudge", async () 
   await nudgeUnlinked(dir, async () => assert.fail("unexpected nudge"), load(dir), [row]);
 });
 
+test("a closed card does not count as delivered work for nudges or work-ref linking", async () => {
+  const dir = seeded({
+    "001": { column: "done", links: [L("agent", "worker-1", "lead")], closed: { reason: "abandoned", by: "lead", at: NOW } },
+  }, { controllers: ["lead"] });
+  const row = agentEv(undefined, { creator: "lead", running: true, merged: true, ahead: 0, dirty: 0 });
+  const sent = [];
+  await nudgeUnlinked(dir, async (_, { body }) => sent.push(body), load(dir), [row]);
+  assert.equal(sent.length, 1, "closed card does not suppress unlinked branch nudge");
+
+  // An agent started with ref pointing to a closed card does not auto-link its branch onto the closed card, and surfaces as unlinked work.
+  const dir2 = seeded({
+    "001": { column: "done", links: [], closed: { reason: "abandoned", by: "lead", at: NOW } },
+  }, { controllers: ["lead"] });
+  const store2 = load(dir2);
+  const refRow = agentEv("agent.started", { creator: "lead", ref: "001", running: true, branch: "feat/after-close" });
+  assert.equal(applyWork(store2, refRow, NOW), 0);
+  assert.equal(reconcileWorkRefs(store2, [refRow], NOW), false);
+  assert.deepEqual(store2.boards[WS].cards["001"].links, []);
+  assert.deepEqual(unlinkedWork(store2, [refRow], WS).map((x) => x.branch), ["feat/after-close"]);
+});
+
 test("a confirmed queue-full refusal permits a retry after the rate interval", async () => {
   const dir = seeded({}, { controllers: ["lead"] });
   const row = agentEv(undefined, { creator: "lead", running: true });

@@ -30,14 +30,20 @@ another human, marked on every card you read.
 7. Done: when the branch you linked lands, the Board moves the card to
    Done itself, with the merge's revision. If it does not (a squash
    merge, or work done in the workspace folder with no branch of its
-   own), `move` to `done` with `reason: merge <revision>`. Only an
-   observed merge closes a card; your word alone never does. A card in
-   Doing, Review or Blocked is watched when it names a branch (`link`
-   with `kind: branch`) or an agent (`kind: agent`, by id or exact name,
-   the agent whose own branch lands the work); with neither, nothing is
-   watched and a person or controller moves it. On the Personal board
-   (the built-in workspace with no folder and no repository) no merge can
-   be observed: close a card there with `reason: done: <what finished it>`.
+   own), `move` to `done` with `reason: merge <revision>`. Whenever a
+   card links a branch, only an observed merge closes it; your word alone
+   never does. A card with no branch link that produced and linked an
+   artifact (`kind: artifact`) can also close with `reason: done: <outcome>`,
+   and any card with no branch link that is abandoned, split or discarded
+   closes with `reason: closed: <why>` (marked **Closed** in Done, not
+   counted as delivered). A card in Doing, Review or Blocked is watched
+   when it names a branch (`link` with `kind: branch`) or an agent
+   (`kind: agent`, by id or exact name, the agent whose own branch lands
+   the work); with neither, nothing is watched and a person or controller
+   moves it. On the Personal board (the built-in workspace with no folder
+   and no repository) no merge can be observed: close a card there with
+   `reason: done: <what finished it>` (no artifact link needed) or
+   `closed: <why>`.
 
 ## A board with controllers
 

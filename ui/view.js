@@ -15,6 +15,7 @@ const labels = (c) => c.labels || [];
 const linksOf = (c) => (Array.isArray(c.links) ? c.links : []);
 const leaseOK = (c, now) => !!c.assignee && Date.parse(c.assignee.leaseUntil) > now;
 const isDecision = (c) => labels(c).includes("decision");
+const isClosed = (c) => !!(c && c.closed);
 const dispatchPending = (c) => c.column === "ready" && history(c).some((h) => String(h.event).startsWith("dispatch: filed"));
 const linkedRef = (c) => { const l = linksOf(c).filter((x) => x.kind === "agent").at(-1); return l ? l.ref : null; };
 const liveNote = (c) => { const n = [...history(c)].reverse().find((h) => String(h.event).startsWith("note: ")); return n ? n.event.slice(6) : null; };
@@ -145,18 +146,32 @@ function needsCap(rows, all) {
   return { rows: all || !more ? rows : rows.slice(0, NEEDS_ROWS), more, all: !!all && !!more };
 }
 
-// When a card reached Done: its last move there (or GitHub's close), else
-// its last change.
+// When a card reached Done: its close timestamp, its last move there (or
+// GitHub's close), else its last change.
 function doneAt(c) {
+  if (c && c.closed && c.closed.at) return Date.parse(c.closed.at) || 0;
   const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done") || x.event === "closed upstream");
   return Date.parse((h && h.at) || c.updatedAt) || 0;
 }
-// Done is a narrow track (D1): the most recent rows and how many this week.
+function doneCount(list) {
+  const total = list.length, closed = list.filter(isClosed).length, delivered = total - closed;
+  if (!total) return "";
+  if (!closed) return String(delivered);
+  return delivered ? `${delivered} · ${closed} closed` : `${closed} closed`;
+}
+// Done is a narrow track (D1): the most recent rows and how many delivered this week.
+// Closed cards sit in the Done column with their own badge, never counted as delivered.
 const DONE_ROWS = 6;
 function doneTrack(list, now, all) {
   const sorted = [...list].sort((a, b) => doneAt(b) - doneAt(a) || String(a.id).localeCompare(String(b.id)));
-  return { rows: all ? sorted : sorted.slice(0, DONE_ROWS), total: sorted.length, week: sorted.filter((c) => now - doneAt(c) < WEEK).length };
+  const delivered = sorted.filter((c) => !isClosed(c));
+  return {
+    rows: all ? sorted : sorted.slice(0, DONE_ROWS),
+    total: sorted.length,
+    delivered: delivered.length,
+    week: delivered.filter((c) => now - doneAt(c) < WEEK).length,
+  };
 }
 
-g.BoardView = { rel, since, ago, leaseOK, isDecision, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneTrack, GROUPS, NEEDS_ROWS, DONE_ROWS };
+g.BoardView = { rel, since, ago, leaseOK, isDecision, isClosed, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneCount, doneTrack, GROUPS, NEEDS_ROWS, DONE_ROWS };
 })(typeof window !== "undefined" ? window : globalThis);

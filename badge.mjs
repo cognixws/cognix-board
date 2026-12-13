@@ -12,6 +12,7 @@ export function waitingCount(store, onIds = null) {
     if (isLegacy(b)) continue;
     if (onIds && !onIds.includes(b.workspace)) continue;
     for (const c of Object.values(b.cards ?? {})) {
+      if (c.closed) continue;
       if (c.column === "review") n++;
       else if (c.column === "blocked" && (c.labels ?? []).includes("decision")) n++;
     }

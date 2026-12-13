@@ -217,7 +217,7 @@ test("POST /card creates through the shared rules; POST /move enforces the merge
   const { card } = await made.json();
   assert.equal(card.column, "backlog");
   assert.equal((await (await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: card.id, to: "done" }) })).json()).error,
-    "Done needs an observed merge: pass reason as in merge <revision>.");
+    "Done needs an observed merge or a close reason: pass reason as in merge <revision> or closed: <why>.");
   const ok = await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: card.id, to: "done", reason: "merge a1b2c3d" }) });
   assert.equal(ok.status, 200);
   assert.equal(load(dir).boards[WS].cards[card.id].column, "done");
@@ -788,4 +788,188 @@ test("cleanSettings keeps what the person did not send and caps the limit", () =
   assert.throws(() => cleanSettings({ wip_limit: 21 }), /1 to 20/);
   assert.throws(() => cleanSettings(null), /Send the board's settings/);
   assert.equal(boardSettings({ settings: { wip_limit: 99 } }).wip_limit, 20);
+});
+
+// Closing cards without weakening the merge rule (0.24.0, card 414).
+// Decision table (repository board):
+//   decision | branch link | artifact link | reason            | outcome
+//   no       | yes         | no / yes      | merge <rev>       | Done (not closed)
+//   no       | yes         | no / yes      | done: / closed:   | refused (names merge <revision> only)
+//   no       | no          | yes           | merge <rev>       | Done (not closed)
+//   no       | no          | yes           | done: <outcome>   | Done (not closed)
+//   no       | no          | yes           | closed: <why>     | Closed in done (card.closed set)
+//   no       | no          | yes           | empty / other     | refused (names merge, done:, closed:)
+//   no       | no          | no            | merge <rev>       | Done (not closed)
+//   no       | no          | no            | closed: <why>     | Closed in done (card.closed set)
+//   no       | no          | no            | done: / empty     | refused (names merge and closed:, not done:)
+//   yes      | no          | no / yes      | decided: <answer> | Done (not closed)
+//   yes      | no          | no / yes      | closed: <why>     | Closed in done (card.closed set)
+//   yes      | yes         | no / yes      | closed: <why>     | refused (names decided: <answer>)
+test("decision table: closing repository cards with branch links, artifact links, done: and closed:", () => {
+  const ART = { title: "Audit report", archived: false };
+  const rows = [
+    // Branch link present (with or without artifact): only merge <rev> closes it (probe a).
+    { branch: true, artifact: false, reason: "merge a1b2c3d", ok: "done" },
+    { branch: true, artifact: false, reason: "done: wrote doc", err: { message: /^Done needs an observed merge: pass reason as in merge <revision>\.$/ } },
+    { branch: true, artifact: false, reason: "closed: abandoned", err: { message: /^Done needs an observed merge: pass reason as in merge <revision>\.$/ } },
+    { branch: true, artifact: true, reason: "merge a1b2c3d", ok: "done" },
+    { branch: true, artifact: true, reason: "done: published report", err: { message: /^Done needs an observed merge: pass reason as in merge <revision>\.$/ } },
+    { branch: true, artifact: true, reason: "closed: abandoned", err: { message: /^Done needs an observed merge: pass reason as in merge <revision>\.$/ } },
+    // No branch link, at least one artifact link: merge, done:, or closed:.
+    { branch: false, artifact: true, reason: "done: published audit", ok: "done" },
+    { branch: false, artifact: true, reason: "Done: Case insensitive", ok: "done" },
+    { branch: false, artifact: true, reason: "closed: superseded by 415", ok: "closed", why: "superseded by 415" },
+    { branch: false, artifact: true, reason: "merge a1b2c3d", ok: "done" },
+    { branch: false, artifact: true, reason: "", err: { message: /merge <revision>.*done: <outcome>.*closed: <why>/ } },
+    { branch: false, artifact: true, reason: "done:   ", err: { message: /merge <revision>.*done: <outcome>.*closed: <why>/ } },
+    // No branch link, no artifact link (url link does not count as artifact): merge or closed: only.
+    { branch: false, artifact: false, url: true, reason: "done: linked a url", err: { message: /^Done needs an observed merge or a close reason: pass reason as in merge <revision> or closed: <why>\.$/ } },
+    { branch: false, artifact: false, reason: "closed: split into 415 and 416", ok: "closed", why: "split into 415 and 416" },
+    { branch: false, artifact: false, reason: "CLOSED: Discarded", ok: "closed", why: "Discarded" },
+    { branch: false, artifact: false, reason: "closed:   ", err: /merge <revision> or closed: <why>/ },
+    { branch: false, artifact: false, reason: "merge a1b2c3d", ok: "done" },
+    // Decision cards: keep decided:, allow closed: only when no branch link.
+    { decision: true, branch: false, artifact: false, reason: "decided: keep rule", ok: "done" },
+    { decision: true, branch: false, artifact: false, reason: "closed: question moot", ok: "closed", why: "question moot" },
+    { decision: true, branch: false, artifact: true, reason: "done: report", err: /decided: <answer>.*closed: <why>/ },
+    { decision: true, branch: true, artifact: false, reason: "decided: ship it", ok: "done" },
+    { decision: true, branch: true, artifact: false, reason: "closed: abandoned", err: /decided: <answer>/ },
+  ];
+  for (const r of rows) {
+    const s = seed();
+    const { card: c } = ops.create(s, { board: WS, title: "case", labels: r.decision ? ["decision"] : [] }, who);
+    if (r.branch) ops.link(s, { board: WS, card: c.id, kind: "branch", ref: "feat/code" }, who);
+    if (r.artifact) ops.link(s, { board: WS, card: c.id, kind: "artifact", ref: "art-1" }, who, ART);
+    if (r.url) ops.link(s, { board: WS, card: c.id, kind: "url", ref: "https://example.com/doc" }, who);
+    const label = JSON.stringify(r);
+    const run = () => ops.move(s, { board: WS, card: c.id, to: "done", reason: r.reason }, who);
+    if (r.err) {
+      assert.throws(run, r.err, label);
+      assert.equal(c.column, "backlog", label);
+      assert.equal(c.closed, undefined, label);
+    } else {
+      run();
+      assert.equal(c.column, "done", label);
+      assert.equal(c.history.at(-1).event, `moved to done: ${r.reason}`, label);
+      assert.equal(c.history.at(-1).reason, r.reason, label);
+      if (r.ok === "closed") {
+        assert.deepEqual(c.closed, { reason: r.why, by: who.agent, at: NOW }, label);
+      } else {
+        assert.equal(c.closed, undefined, label);
+      }
+    }
+  }
+});
+
+test("done: and closed: obey board controllers; the person on the page is never restricted (probe b)", async (t) => {
+  const { url, dir } = await withServer(t, "");
+  const s = seed();
+  s.boards[WS].settings = { github_repo: "", controllers: [BOSS], wip_limit: 2, dispatch_template: "" };
+  ops.link(s, { board: WS, card: "001", kind: "artifact", ref: "art-1" }, { agent: HAND, now: NOW }, { title: "Spec", archived: false });
+  save(dir, s);
+  const before = cardsNow(dir);
+  // Non-controller agent is refused both closed: and done:, store untouched.
+  for (const [cardId, reason] of [["001", "done: spec approved"], ["001", "closed: abandoned"], ["002", "closed: duplicate"]]) {
+    const out = tool(dir, "move", { card: cardId, to: "done", reason }, HAND);
+    assert.equal(out.refused, true, reason);
+    assert.match(out.text, new RegExp(`^Cards on the PiCode board are controlled by ${BOSS}\\.`));
+  }
+  assert.equal(cardsNow(dir), before);
+  // Controller succeeds with done: (artifact-linked) and closed: (branchless).
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "done: spec approved" }, BOSS).refused, false);
+  assert.equal(load(dir).boards[WS].cards["001"].closed, undefined);
+  assert.equal(tool(dir, "move", { card: "002", to: "done", reason: "closed: duplicate of 001" }, BOSS).refused, false);
+  assert.deepEqual(load(dir).boards[WS].cards["002"].closed.reason, "duplicate of 001");
+  // Person via the page can close with closed: and done: regardless of controllers.
+  const r = await fetch(new URL("/move", url), { method: "POST", body: JSON.stringify({ board: WS, card: "003", to: "done", reason: "closed: superseded" }) });
+  assert.equal(r.status, 200);
+  assert.deepEqual(load(dir).boards[WS].cards["003"].closed, { reason: "superseded", by: "owner (page)", at: load(dir).boards[WS].cards["003"].closed.at });
+});
+
+test("closed state persists in SQLite, distinguishes list output from done, and clears when moved out of done", () => {
+  const dir = seeded();
+  const out = tool(dir, "move", { card: "002", to: "done", reason: "closed: split\ninto two" }, BOSS);
+  assert.equal(out.refused, false, out.text);
+  assert.equal(out.data.card.column, "done");
+  assert.equal(out.data.card.closed.reason, "split\ninto two");
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "merge a1b2c3d" }, BOSS).refused, false);
+
+  // list marks closed cards as [closed], never [done], and flattens newlines.
+  const listed = tool(dir, "list", { column: "done" }, BOSS);
+  const lines = listed.text.split("\n");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /^001 \[done\] first /);
+  assert.match(lines[1], /^002 \[closed\] second \(.*; closed: split into two\)$/);
+  assert.equal(listed.data.cards[0].closed, undefined);
+  assert.equal(listed.data.cards[1].closed.reason, "split\ninto two");
+
+  // Moving back out of done (via move or release) clears card.closed.
+  assert.equal(tool(dir, "move", { card: "002", to: "ready" }, BOSS).refused, false);
+  assert.equal(load(dir).boards[WS].cards["002"].closed, undefined);
+  assert.equal(tool(dir, "list", { column: "ready" }, BOSS).data.cards[0].closed, undefined);
+
+  assert.equal(tool(dir, "move", { card: "002", to: "done", reason: "closed: dropped again" }, BOSS).refused, false);
+  assert.equal(load(dir).boards[WS].cards["002"].closed.reason, "dropped again");
+  assert.equal(tool(dir, "release", { card: "002" }, BOSS).refused, false);
+  assert.equal(load(dir).boards[WS].cards["002"].closed, undefined);
+
+  // Closing again and later landing a merge clears closed state.
+  assert.equal(tool(dir, "move", { card: "002", to: "done", reason: "closed: temp" }, BOSS).refused, false);
+  assert.equal(tool(dir, "move", { card: "002", to: "done", reason: "merge f00ba47" }, BOSS).refused, false);
+  assert.equal(load(dir).boards[WS].cards["002"].closed, undefined);
+});
+
+test("a branch linked after closed: is refused until reopened, and a move racing a link stays consistent (probe d)", async (t) => {
+  const dir = seeded();
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "closed: abandoned" }, BOSS).refused, false);
+  const before = cardsNow(dir);
+  // Direct branch link on a closed card is refused.
+  const bad = runTool(load(dir), { protocol: "picode-tools/1", capability: "board", tool: "link",
+    arguments: { card: "001", kind: "branch", ref: "feat/late" }, context: { agent: HAND, workspace: WS } }, NOW);
+  assert.equal(bad.result.isError, true);
+  assert.match(bad.result.content[0].text, /001 is closed; move it out of Done before linking a branch/);
+  assert.equal(cardsNow(dir), before);
+
+  // Reopening clears closed, permits the branch link, and then forbids closed:/done:.
+  assert.equal(tool(dir, "move", { card: "001", to: "doing" }, BOSS).refused, false);
+  const s = load(dir);
+  ops.link(s, { board: WS, card: "001", kind: "branch", ref: "feat/late" }, { agent: HAND, now: NOW });
+  save(dir, s);
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "closed: abandoned" }, BOSS).refused, true);
+
+  // HTTP race 1: /tool link (kind: agent with a live branch, paused on async stream lookup) racing POST /move (closed:).
+  let releaseStream;
+  const gate = new Promise((r) => { releaseStream = r; });
+  const server = http.createServer(createHandler({
+    dataDir: dir, secret: "", toolKey: "k", onSync: async () => {},
+    agentFind: async () => ({ id: HAND, name: "Worker", running: true, workspaceId: WS }),
+    streams: async () => { await gate; return [{ workspaceId: WS, agentId: HAND, branch: "feat/raced", running: true }]; },
+  }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  // Start the agent link on card 002; while it awaits streams(), close card 002 via POST /move.
+  const linking = fetch(base + "/tool", { method: "POST", headers: { "x-board-tool-key": "k" },
+    body: JSON.stringify({ protocol: "picode-tools/1", capability: "board", tool: "link",
+      arguments: { card: "002", kind: "agent", ref: "Worker" }, context: { agent: BOSS, workspace: WS } }) }).then((r) => r.json());
+  const moved = await fetch(base + "/move", { method: "POST",
+    body: JSON.stringify({ board: WS, card: "002", to: "done", reason: "closed: abandoned in race" }) });
+  assert.equal(moved.status, 200);
+  releaseStream();
+  await linking;
+  const c2 = load(dir).boards[WS].cards["002"];
+  assert.equal(c2.column, "done");
+  assert.ok(c2.closed, "card 002 remains closed");
+  assert.equal((c2.links ?? []).some((l) => l.kind === "branch"), false, "raced agent link never attaches a branch to a closed card");
+
+  // HTTP race 2: concurrent POST /link (branch) and POST /move (closed:) on card 003.
+  const [rMove, rLink] = await Promise.all([
+    fetch(base + "/move", { method: "POST", body: JSON.stringify({ board: WS, card: "003", to: "done", reason: "closed: raced" }) }),
+    fetch(base + "/link", { method: "POST", body: JSON.stringify({ board: WS, card: "003", kind: "branch", ref: "feat/race-3" }) }),
+  ]);
+  assert.deepEqual([rMove.status, rLink.status].sort(), [200, 400]);
+  const c3 = load(dir).boards[WS].cards["003"];
+  const c3HasBranch = (c3.links ?? []).some((l) => l.kind === "branch");
+  assert.equal(Boolean(c3.closed && c3HasBranch), false, "card never ends up both closed and branch-linked");
 });

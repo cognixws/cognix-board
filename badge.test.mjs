@@ -10,7 +10,7 @@ const card = (column, labels = []) => ({ column, labels, history: [] });
 
 test("the count is Review plus decision cards in Blocked, over every board", () => {
   const store = { boards: {
-    a: { workspace: "w1", cards: { 1: card("review"), 2: card("doing"), 3: card("blocked", ["decision"]), 4: card("blocked"), 5: card("done") } },
+    a: { workspace: "w1", cards: { 1: card("review"), 2: card("doing"), 3: card("blocked", ["decision"]), 4: card("blocked"), 5: card("done"), 6: { ...card("done", ["decision"]), closed: { reason: "moot", by: "lead", at: "2026-12-12T00:00:00Z" } } } },
     b: { workspace: "w2", cards: { 1: card("review"), 2: card("ready") } },
   } };
   assert.equal(waitingCount(store), 3);

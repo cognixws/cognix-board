@@ -15,7 +15,7 @@
     "merge:read"
   ],
   "icon": "icons/board.svg",
-  "version": "0.23.0",
+  "version": "0.24.0",
   "apiVersion": 29,
   "publisher": "COGNIX[WS]",
   "description": "Each workspace's work in flight on one page: what waits for you, which agent holds each card, what is ready to land and what landed. Each board keeps its own settings. Agents claim, note and move cards with the board tools; GitHub issues sync in.",
@@ -150,7 +150,7 @@
           },
           {
             "id": "move",
-            "description": "Move a card between columns. Moving to done requires a merge reference as the reason; a card labelled decision takes its answer instead. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
+            "description": "Move a card between columns. Moving to done requires merge <revision> when the card links a branch (or decided: <answer> on a card labelled decision); a card with no branch link also takes done: <outcome> when it links an artifact (or on Personal, which has no repository), or closed: <why> to close it without delivering. Each board names its own controllers; on a board that names them, only they may call this: another agent is refused and writes a note with comment instead.",
             "inputSchema": {
               "type": "object",
               "properties": {
@@ -168,7 +168,7 @@
                 },
                 "reason": {
                   "type": "string",
-                  "description": "Why. Required for done: merge <revision>, or decided: <answer> on a card labelled decision. On the Personal board, which has no repository, done: <what finished it> also closes a card."
+                  "description": "Why. Required for done: merge <revision> (the only form when a branch is linked), decided: <answer> on a card labelled decision, done: <outcome> when the card has no branch link and links an artifact (or on Personal), or closed: <why> when the card has no branch link and is closed without delivering."
                 }
               },
               "required": [
