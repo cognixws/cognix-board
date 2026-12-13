@@ -322,15 +322,20 @@ export const hasArtifactLink = (card) => linksOf(card).some((l) => l.kind === "a
 
 // Whether a Done card was closed without a merge in a way that forbids
 // attaching a branch until reopened: closed: <why> on any board, or an
-// artifact outcome (done: <outcome>) on a repository board. Merge closures,
-// GitHub upstream closures, decision cards and Personal boards are excluded.
+// artifact outcome (done: <outcome>) recorded as the latest stage transition
+// on a repository board. Keyed on the recorded closure reason, not current
+// labels, so editing or syncing labels after Done cannot bypass the guard.
 export function doneWithoutMerge(board, card) {
   if (!card || card.column !== "done") return false;
   if (card.closed) return true;
-  if (isPersonal(board) || isDecision(card)) return false;
-  const last = [...(card.history ?? [])].reverse().find((h) =>
-    h && (h.to === "done" || String(h.event ?? "").startsWith("moved to done") || h.event === "closed upstream"));
+  if (isPersonal(board)) return false;
+  const last = [...(card.history ?? [])].reverse().find((h) => {
+    const e = String(h?.event ?? "");
+    return h && (h.to || e.startsWith("moved to ") || e === "released to ready" || e.startsWith("claimed for ") || e === "closed upstream" || e === "reopened upstream");
+  });
   if (!last || last.event === "closed upstream") return false;
+  if (last.to && last.to !== "done") return false;
+  if (!last.to && !String(last.event ?? "").startsWith("moved to done")) return false;
   const reason = String(last.reason ?? String(last.event ?? "").replace(/^moved to done:\s*/, ""));
   return DONE_RE.test(reason);
 }

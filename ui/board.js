@@ -183,7 +183,7 @@ const since = (t) => rel(Math.max(0, Date.now() - Date.parse(t)));
 const ago = (t) => { const r = since(t); return r === "now" ? "just now" : r + " ago"; };
 const liveNote = (c) => { const n = [...history(c)].reverse().find((h) => String(h.event).startsWith("note: ")); return n ? n.event.slice(6) : null; };
 const dispatchPending = (c) => c.column === "ready" && history(c).some((h) => String(h.event).startsWith("dispatch: filed"));
-const doneReason = (c) => { const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ")); return h ? h.event.slice(15) : null; };
+const doneReason = V.doneReason;
 const dark = () => { const t = document.documentElement.dataset.theme; return t ? t === "dark" : matchMedia("(prefers-color-scheme: dark)").matches; };
 
 // The agent a card names. Without the agents join (an older install, or the
@@ -295,9 +295,13 @@ function doneHow(c) {
     const why = String(c.closed.reason || "").trim();
     return `<span class="bd-closed" title="${esc(why ? "Closed: " + why : "Closed")}">Closed</span>${why ? `<span class="bd-row-how is-said is-closed-why" title="${esc(why)}">${esc(why)}</span>` : ""}`;
   }
-  const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done: ") || x.event === "closed upstream");
+  const h = [...history(c)].reverse().find((x) => {
+    const e = String(x && x.event || "");
+    return x && (x.to || e.startsWith("moved to ") || e === "released to ready" || e.startsWith("claimed for ") || e === "closed upstream" || e === "reopened upstream");
+  });
   if (!h) return "";
   if (h.event === "closed upstream") return `<span class="bd-row-how">Closed on GitHub</span>`;
+  if (!String(h.event || "").startsWith("moved to done: ")) return "";
   const why = h.event.slice(15), rev = MERGED.exec(why);
   if (rev) return `<span class="bd-row-how" title="${h.observed ? "The Board saw its branch merge" : "Merged"}: ${esc(rev[1])}">Merged <span class="is-code">${esc(shortRev(rev[1]))}</span></span>`;
   if (/^done:\s*/i.test(why)) { const said = why.replace(/^done:\s*/i, ""); return `<span class="bd-row-how is-said" title="${esc(said)}">${esc(said)}</span>`; }

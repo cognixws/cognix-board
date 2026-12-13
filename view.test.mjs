@@ -246,7 +246,9 @@ test("Done prompt copy keeps literal <why>/<commit>, validates closed: before fa
   assert.equal(V.parseAsk("done", "merge alternatives", false).reason, "done: merge alternatives");
   assert.equal(V.parseAsk("decide", "merge abc1234", false).reason, "decided: merge abc1234");
   assert.equal(V.parseAsk("decide", "merge alternatives", false).reason, "decided: merge alternatives");
-  assert.equal(V.parseAsk("artifact", "merge alternatives", false).reason, "done: merge alternatives");
+  // Repository artifact cards keep explicit merge <rev> as a merge closure while wrapping artifact outcomes in done:.
+  assert.equal(V.parseAsk("artifact", "merge abc1234", false).reason, "merge abc1234");
+  assert.equal(V.parseAsk("artifact", "Published the audit", false).reason, "done: Published the audit");
 });
 
 test("optimistic move and Undo preserve closed metadata while pending and roll back on refusal", () => {
@@ -269,4 +271,18 @@ test("optimistic move and Undo preserve closed metadata while pending and roll b
   undoTx.rollback();
   assert.equal(c.column, "ready");
   assert.equal(c.closed, undefined);
+
+  // A GitHub card that was locally closed earlier, reopened upstream, and then closed upstream has no replayable local Undo reason.
+  const ghCard = card("002", "done", {
+    source: "github:o/r#1",
+    history: [
+      { kind: "moved", to: "done", reason: "closed: duplicate", event: "moved to done: closed: duplicate", at: iso(-3 * HOUR) },
+      { kind: "upstream", event: "reopened upstream", at: iso(-2 * HOUR) },
+      { kind: "upstream", event: "closed upstream", at: iso(-1 * HOUR) },
+    ],
+  });
+  assert.equal(V.doneReason(ghCard), null);
+  const ghStep = V.optimisticMove(ghCard, "ready", undefined, "closed: duplicate", iso(0));
+  assert.equal(ghCard.column, "ready");
+  assert.equal(ghStep.undo, null, "upstream-closed card offers no Undo and never resurrects stale local closed: reason");
 });

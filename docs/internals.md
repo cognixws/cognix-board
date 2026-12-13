@@ -341,8 +341,9 @@ Closed cards (`card.closed = { reason, by, at }`, stored in `cards.extra`):
 - Clear `card.closed` whenever moved out of `done` (`move`, `release`, `claim`
   transitioning to `doing`, or GitHub `reopened upstream`) or later closed by a
   merge/outcome; `ops.link` and observed work-ref linking refuse adding a
-  `branch` link while `card.closed` is set or while a repository card sits in
-  `done` via `done: <outcome>` (`doneWithoutMerge`), requiring reopening first.
+  `branch` link while `card.closed` is set or while a repository card's latest
+  stage transition is `done: <outcome>` (`doneWithoutMerge`, keyed on the
+  recorded closure reason rather than current labels), requiring reopening first.
 - GitHub-synced cards (`source: "github:owner/repo#N"`): upstream close still
   moves open cards to `done` with `closed upstream` (`Closed on GitHub`,
   `card.closed` unset, as merged PRs also close issues), preserves `card.closed`

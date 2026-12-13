@@ -542,6 +542,13 @@ test("a closed card does not count as delivered work for nudges or work-ref link
   assert.equal(applyWork(store3, liveRow, NOW), 0);
   assert.equal(store3.boards[WS].cards["001"].links.some((l) => l.kind === "branch"), false);
   assert.deepEqual(unlinkedWork(store3, [liveRow], WS).map((x) => x.branch), ["feat/open"]);
+
+  // Adding the decision label via edit or GitHub sync after done: still blocks work-ref branch attachment.
+  ops.edit(store3, { board: WS, card: "001", labels: ["decision"] }, { agent: "lead", workspace: WS, now: NOW });
+  assert.equal(reconcileWorkRefs(store3, [liveRow], NOW), false);
+  assert.equal(applyWork(store3, liveRow, NOW), 0);
+  ops.edit(store3, { board: WS, card: "001", labels: [] }, { agent: "lead", workspace: WS, now: NOW });
+  assert.equal(store3.boards[WS].cards["001"].links.some((l) => l.kind === "branch"), false);
 });
 
 test("a confirmed queue-full refusal permits a retry after the rate interval", async () => {

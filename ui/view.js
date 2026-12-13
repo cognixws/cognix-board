@@ -146,12 +146,31 @@ function needsCap(rows, all) {
   return { rows: all || !more ? rows : rows.slice(0, NEEDS_ROWS), more, all: !!all && !!more };
 }
 
-// When a card reached Done: its close timestamp, its last move there (or
-// GitHub's close), else its last change.
+const STAGE_EVENT = (x) => {
+  if (!x) return false;
+  const e = String(x.event || "");
+  return Boolean(x.to || e.startsWith("moved to ") || e === "released to ready" || e.startsWith("claimed for ") || e === "closed upstream" || e === "reopened upstream");
+};
+
+// Replayable local reason from the card's latest stage transition into Done,
+// or null when the latest transition has none (such as GitHub's "closed upstream").
+function doneReason(c) {
+  if (!c) return null;
+  const h = [...history(c)].reverse().find(STAGE_EVENT);
+  if (!h) return c.closed && c.closed.reason ? "closed: " + c.closed.reason : null;
+  const e = String(h.event || "");
+  if (e === "closed upstream") return null;
+  if (typeof h.reason === "string" && h.reason && (h.to === "done" || e.startsWith("moved to done:"))) return h.reason;
+  return e.startsWith("moved to done: ") ? e.slice(15) : null;
+}
+
+// When a card reached Done: its close timestamp, its latest transition into
+// Done (or GitHub's close), else its last change.
 function doneAt(c) {
   if (c && c.closed && c.closed.at) return Date.parse(c.closed.at) || 0;
-  const h = [...history(c)].reverse().find((x) => String(x.event).startsWith("moved to done") || x.event === "closed upstream");
-  return Date.parse((h && h.at) || c.updatedAt) || 0;
+  const h = [...history(c)].reverse().find(STAGE_EVENT);
+  const doneEv = h && (h.to === "done" || String(h.event || "").startsWith("moved to done") || h.event === "closed upstream") ? h : null;
+  return Date.parse((doneEv && doneEv.at) || c.updatedAt) || 0;
 }
 function doneCount(list) {
   const total = list.length, closed = list.filter(isClosed).length, delivered = total - closed;
@@ -178,7 +197,7 @@ const MERGE_RE = /^merge\s+\S+/, CLOSED_RE = /^closed:\s*\S+/i;
 function askCopy(kind, cardLabel, personalName) {
   if (kind === "decide") return ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"];
   if (kind === "done") return [`What finished ${cardLabel}?`, `${personalName || "Personal"} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"];
-  if (kind === "artifact") return [`What finished ${cardLabel}?`, "Say what finished its linked artifact, or write closed: <why> to close without delivering.", "Published the audit", "Mark done", "What finished it"];
+  if (kind === "artifact") return [`What finished ${cardLabel}?`, "Say what finished its linked artifact, write merge <commit>, or closed: <why> to close without delivering.", "Published the audit", "Mark done", "What finished it"];
   if (kind === "close") return [`Close ${cardLabel}`, "Write merge <commit> if code landed, or closed: <why> to close without delivering.", "closed: superseded by another card", "Close card", "Close reason"];
   return ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
 }
@@ -196,6 +215,13 @@ function parseAsk(kind, raw, hasBranch) {
   if (kind === "close") {
     return MERGE_RE.test(v) ? { reason: v } : { error: "Write merge <commit> or closed: <why>." };
   }
+  if (kind === "artifact") {
+    if (/^merge(?:\s|$)/.test(v)) {
+      return MERGE_RE.test(v) ? { reason: v } : { error: "Add the commit after merge." };
+    }
+    const said = v.replace(/^done:\s*/i, "").trim();
+    return said ? { reason: "done: " + said } : { error: "Say what finished it first." };
+  }
   if (kind === "decide") {
     const said = v.replace(/^decided:\s*/i, "").trim();
     return said ? { reason: "decided: " + said } : { error: "Write the answer first." };
@@ -204,9 +230,9 @@ function parseAsk(kind, raw, hasBranch) {
   return said ? { reason: "done: " + said } : { error: "Say what finished it first." };
 }
 
-function optimisticMove(card, to, reason, fromDoneReason, nowIso) {
+function optimisticMove(card, to, reason, _fromDoneReason, nowIso) {
   const from = card.column, wasClosed = card.closed;
-  const undoReason = from === "done" ? (fromDoneReason || (wasClosed && wasClosed.reason ? "closed: " + wasClosed.reason : null)) : undefined;
+  const undoReason = from === "done" ? doneReason(card) : undefined;
   card.column = to;
   if (to === "done" && CLOSED_RE.test(String(reason || ""))) {
     card.closed = { reason: String(reason).replace(/^closed:\s*/i, "").trim(), by: "owner (page)", at: nowIso };
@@ -241,5 +267,5 @@ function optimisticUndo(card, u) {
   };
 }
 
-g.BoardView = { rel, since, ago, leaseOK, isDecision, isClosed, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneCount, doneTrack, askCopy, parseAsk, optimisticMove, optimisticUndo, GROUPS, NEEDS_ROWS, DONE_ROWS };
+g.BoardView = { rel, since, ago, leaseOK, isDecision, isClosed, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneReason, doneAt, doneCount, doneTrack, askCopy, parseAsk, optimisticMove, optimisticUndo, GROUPS, NEEDS_ROWS, DONE_ROWS };
 })(typeof window !== "undefined" ? window : globalThis);

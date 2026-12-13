@@ -1047,3 +1047,24 @@ test("claiming an unleased closed card transitions it to Doing and clears closed
   assert.equal(c3.column, "done");
   assert.equal(c3.closed?.reason, "paused");
 });
+
+test("doneWithoutMerge keys on the recorded closure reason, not current labels (edit or GitHub label sync)", () => {
+  const dir = seeded();
+  const s = load(dir);
+  ops.link(s, { board: WS, card: "002", kind: "artifact", ref: "art-1" }, { agent: HAND, now: NOW }, { title: "Report", archived: false });
+  ops.move(s, { board: WS, card: "002", to: "done", reason: "done: report published" }, { agent: BOSS, now: NOW });
+  // Temporarily adding the decision label cannot allow attaching a branch to a done: artifact closure.
+  ops.edit(s, { board: WS, card: "002", labels: ["decision"] }, { agent: BOSS, now: NOW });
+  assert.throws(() => ops.link(s, { board: WS, card: "002", kind: "branch", ref: "feat/sneak" }, { agent: HAND, now: NOW }),
+    /002 was closed without a merge; move it out of Done before linking a branch/);
+  ops.edit(s, { board: WS, card: "002", labels: [] }, { agent: BOSS, now: NOW });
+  assert.equal((s.boards[WS].cards["002"].links ?? []).some((l) => l.kind === "branch"), false);
+
+  // Actual decision card closed with decided: <answer> still permits branch links even if decision label is later removed.
+  const { card: dec } = ops.create(s, { board: WS, title: "Question?", labels: ["decision"] }, { agent: BOSS, now: NOW });
+  ops.move(s, { board: WS, card: dec.id, to: "done", reason: "decided: option A" }, { agent: BOSS, now: NOW });
+  ops.edit(s, { board: WS, card: dec.id, labels: [] }, { agent: BOSS, now: NOW });
+  ops.link(s, { board: WS, card: dec.id, kind: "branch", ref: "feat/decided" }, { agent: HAND, now: NOW });
+  assert.equal(dec.links.some((l) => l.kind === "branch"), true);
+  save(dir, s);
+});
