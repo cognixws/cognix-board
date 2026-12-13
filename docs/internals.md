@@ -338,9 +338,11 @@ Closed cards (`card.closed = { reason, by, at }`, stored in `cards.extra`):
   `BoardView.doneCount` separates delivered from `N closed` without ever showing
   `0`, and `nudge.mjs` / `intake.mjs` / `work.mjs` do not treat a closed card as
   tracking or delivering a live branch.
-- Clear `card.closed` whenever moved out of `done` (`move`, `release`, or GitHub
-  `reopened upstream`) or later closed by a merge/outcome; `ops.link` refuses
-  adding a `branch` link while `card.closed` is set.
+- Clear `card.closed` whenever moved out of `done` (`move`, `release`, `claim`
+  transitioning to `doing`, or GitHub `reopened upstream`) or later closed by a
+  merge/outcome; `ops.link` and observed work-ref linking refuse adding a
+  `branch` link while `card.closed` is set or while a repository card sits in
+  `done` via `done: <outcome>` (`doneWithoutMerge`), requiring reopening first.
 - GitHub-synced cards (`source: "github:owner/repo#N"`): upstream close still
   moves open cards to `done` with `closed upstream` (`Closed on GitHub`,
   `card.closed` unset, as merged PRs also close issues), preserves `card.closed`

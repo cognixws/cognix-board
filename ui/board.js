@@ -783,17 +783,8 @@ function popHTML() {
   let out = "";
   if (S.ask) {
     const { x, y, kind } = S.ask, still = shown.ask ? "is-still" : "";
-    const cardLabel = esc(label(byId(S.ask.id) || { id: S.ask.id, title: "" }));
-    const copy = kind === "decide"
-      ? ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"]
-      : kind === "done"
-        ? [`What finished ${cardLabel}?`, `${esc(t("ws.personal.name", "Personal"))} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"]
-        : kind === "artifact"
-          ? [`What finished ${cardLabel}?`, "Say what finished its linked artifact, or write closed: <why> to close without delivering.", "Published the audit", "Mark done", "What finished it"]
-          : kind === "close"
-            ? [`Close ${cardLabel}`, "Write merge <commit> if code landed, or closed: <why> to close without delivering.", "closed: superseded by another card", "Close card", "Close reason"]
-            : ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
-    out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${copy[0]}" style="left:${x}px;top:${y}px;width:300px"><h3>${copy[0]}</h3><p>${copy[1]}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${copy[2]}" aria-label="${copy[4]}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${copy[3]}</button></div></div>`;
+    const copy = V.askCopy(kind, label(byId(S.ask.id) || { id: S.ask.id, title: "" }), t("ws.personal.name", "Personal"));
+    out += `<div class="bd-pop ${still}" role="dialog" data-state="open" aria-label="${esc(copy[0])}" style="left:${x}px;top:${y}px;width:300px"><h3>${esc(copy[0])}</h3><p>${esc(copy[1])}</p><input class="bd-input" style="width:100%" id="bd-ask" maxlength="200" placeholder="${esc(copy[2])}" aria-label="${esc(copy[4])}" value="${esc(S.askText)}"><p class="bd-err" id="bd-ask-err" role="alert" style="margin:6px 0 0">${esc(S.askError)}</p><div class="bd-pop-row"><button class="bd-btn" type="button" data-act="ask-cancel">Cancel</button><button class="bd-btn is-primary" type="button" data-act="ask-ok">${esc(copy[3])}</button></div></div>`;
   }
   if (S.move) {
     const c = byId(S.move.id);
@@ -892,17 +883,13 @@ function flash(id) { S.fresh = id; clearTimeout(freshTimer); freshTimer = setTim
 async function moveCard(id, to, reason) {
   const c = byId(id);
   if (!c || c.column === to) return;
-  const from = c.column, fromReason = from === "done" ? doneReason(c) : undefined, wasClosed = c.closed;
   const over = to === "doing" && !c.assignee && cards().filter((x) => x.column === "doing" && leaseOK(x)).length >= wip();
-  c.column = to;
-  if (to === "done" && CLOSED_RE.test(String(reason || ""))) c.closed = { reason: String(reason).replace(/^closed:\s*/i, "").trim(), by: "owner (page)", at: new Date().toISOString() };
-  else delete c.closed;
+  const tx = V.optimisticMove(c, to, reason, c.column === "done" ? doneReason(c) : undefined, new Date().toISOString());
   flash(id); render();
   try { await call("/move", { board: S.boardId, card: id, to, reason }); }
-  catch (e) { c.column = from; if (wasClosed) c.closed = wasClosed; else delete c.closed; toast(e.message); render(); return; }
+  catch (e) { tx.rollback(); toast(e.message); render(); refresh(true); return; }
   // Going back to Done needs the reason it had; without one there is no Undo.
-  const undo = from !== "done" || fromReason ? { id, to: from, reason: fromReason } : null;
-  toast(over ? `Moved to Doing. Agents are at their limit of ${wip()}.` : `Moved to ${stageName(to)}`, undo);
+  toast(over ? `Moved to Doing. Agents are at their limit of ${wip()}.` : `Moved to ${stageName(to)}`, tx.undo);
   await refresh(true);
 }
 // A removed link leaves at once; Undo puts it back.
@@ -952,25 +939,11 @@ const askDone = (id, x, y) => {
   ask(kind, id, x, y);
 };
 function commitAsk() {
-  const v = S.askText.trim(), { kind, id } = S.ask, c = byId(id), branch = c && hasBranch(c);
-  if (kind === "merge") {
-    if (!MERGE_RE.test(v)) { S.askError = "Add the commit after merge."; S.ask.focus = true; render(); return; }
-    S.ask = null; S.focusCard = id; moveCard(id, "done", v); return;
-  }
-  if (kind === "close") {
-    if (!MERGE_RE.test(v) && !CLOSED_RE.test(v)) { S.askError = "Write merge <commit> or closed: <why>."; S.ask.focus = true; render(); return; }
-    S.ask = null; S.focusCard = id; moveCard(id, "done", v); return;
-  }
-  if (!branch && CLOSED_RE.test(v)) { S.ask = null; S.focusCard = id; moveCard(id, "done", v); return; }
-  if (MERGE_RE.test(v)) { S.ask = null; S.focusCard = id; moveCard(id, "done", v); return; }
-  if (kind === "decide") {
-    const said = v.replace(/^decided:\s*/i, "").trim();
-    if (!said) { S.askError = "Write the answer first."; S.ask.focus = true; render(); return; }
-    S.ask = null; S.focusCard = id; moveCard(id, "done", "decided: " + said); return;
-  }
-  const said = v.replace(/^done:\s*/i, "").trim();
-  if (!said) { S.askError = "Say what finished it first."; S.ask.focus = true; render(); return; }
-  S.ask = null; S.focusCard = id; moveCard(id, "done", "done: " + said);
+  const { kind, id } = S.ask, c = byId(id);
+  const parsed = V.parseAsk(kind, S.askText, !!(c && hasBranch(c)));
+  if (parsed.error) { S.askError = parsed.error; S.ask.focus = true; render(); return; }
+  S.ask = null; S.focusCard = id;
+  moveCard(id, "done", parsed.reason);
 }
 
 /* ── Drag ─────────────────────────────────────────────────── */
@@ -1133,8 +1106,23 @@ function act(name, el) {
     case "undo": {
       const u = S.toast && S.toast.undo; S.toast = null;
       if (u && u.step) { const st = u.step; checkStep(u.id, { add: [st.text], at: u.at, done: !!st.done }, (c) => { const l = [...stepsOf(c)]; l.splice(u.at - 1, 0, st); c.checklist = l; }); break; }
-      if (u && u.link) { const c = byId(u.id); if (c) c.links = [...linksOf(c), u.link]; render(); write("/link", { board: S.boardId, card: u.id, kind: u.link.kind, ref: u.link.ref, title: u.link.title }); break; }
-      if (u) { const c = byId(u.id); if (c) { c.column = u.to; flash(u.id); } render(); write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }); }
+      if (u && u.link) {
+        const c = byId(u.id), before = c ? [...linksOf(c)] : null;
+        if (c) c.links = [...before, u.link];
+        render();
+        write("/link", { board: S.boardId, card: u.id, kind: u.link.kind, ref: u.link.ref, title: u.link.title }).then((ok) => {
+          if (!ok && c) { c.links = before; render(); refresh(true); }
+        });
+        break;
+      }
+      if (u) {
+        const c = byId(u.id), tx = c ? V.optimisticUndo(c, u) : null;
+        if (c) flash(u.id);
+        render();
+        write("/move", { board: S.boardId, card: u.id, to: u.to, reason: u.reason }).then((ok) => {
+          if (!ok) { if (tx) tx.rollback(); render(); refresh(true); }
+        });
+      }
       break;
     }
     case "release": write("/release", { board: S.boardId, card: id }, "Back in Ready"); break;

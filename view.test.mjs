@@ -212,3 +212,61 @@ test("Closed cards show in Done rows by close time but never count as delivered 
   assert.equal(V.doneCount([list[1], list[2]]), "2 closed", "never says 0 or counts closed cards as Done");
   assert.equal(V.doneCount([]), "");
 });
+
+test("Done prompt copy keeps literal <why>/<commit>, validates closed: before fallback, and preserves Personal/decision free text", async () => {
+  const { readFileSync } = await import("node:fs");
+  const boardJs = readFileSync(new URL("./ui/board.js", import.meta.url), "utf8");
+  assert.match(boardJs, /<p>\$\{esc\(copy\[1\]\)\}<\/p>/, "popover help text escapes angle brackets so <why> and <commit> render as text");
+
+  // Prompt specs carry literal <why> / <commit>.
+  assert.match(V.askCopy("artifact", "001", "Personal")[1], /closed: <why>/);
+  assert.match(V.askCopy("close", "001", "Personal")[1], /merge <commit>.*closed: <why>/);
+
+  // Empty closed: is rejected on every prompt, never translated into done: closed: or decided: closed:.
+  for (const kind of ["artifact", "decide", "done", "close"]) {
+    const res = V.parseAsk(kind, "closed:", false);
+    assert.ok(res.error, `${kind} empty closed:`);
+    assert.equal(res.reason, undefined);
+  }
+  assert.ok(V.parseAsk("artifact", "   CLOSED:   ", false).error);
+
+  // Branch-linked decision (or Personal card with branch) rejects closed: rather than wrapping into decided:/done:.
+  const branchDecision = V.parseAsk("decide", "closed: superseded", true);
+  assert.ok(branchDecision.error);
+  assert.equal(branchDecision.reason, undefined);
+
+  // Valid closed: <why> passes through on branchless cards.
+  assert.equal(V.parseAsk("artifact", "closed: duplicates", false).reason, "closed: duplicates");
+  assert.equal(V.parseAsk("close", "closed: obsolete", false).reason, "closed: obsolete");
+  assert.equal(V.parseAsk("decide", "closed: moot", false).reason, "closed: moot");
+  assert.equal(V.parseAsk("done", "closed: cancelled", false).reason, "closed: cancelled");
+
+  // Personal and decision prompts preserve prior free-text wrapping even when text starts with "merge ".
+  assert.equal(V.parseAsk("done", "merge abc1234", false).reason, "done: merge abc1234");
+  assert.equal(V.parseAsk("done", "merge alternatives", false).reason, "done: merge alternatives");
+  assert.equal(V.parseAsk("decide", "merge abc1234", false).reason, "decided: merge abc1234");
+  assert.equal(V.parseAsk("decide", "merge alternatives", false).reason, "decided: merge alternatives");
+  assert.equal(V.parseAsk("artifact", "merge alternatives", false).reason, "done: merge alternatives");
+});
+
+test("optimistic move and Undo preserve closed metadata while pending and roll back on refusal", () => {
+  const closedMeta = { reason: "duplicate", by: "lead", at: iso(-10 * MIN) };
+  const c = card("001", "done", { closed: closedMeta, history: [{ at: iso(-10 * MIN), event: "moved to done: closed: duplicate" }] });
+
+  // Moving closed card to ready captures closed metadata in undo token and clears closed optimistically.
+  const step1 = V.optimisticMove(c, "ready", undefined, "closed: duplicate", iso(0));
+  assert.equal(c.column, "ready");
+  assert.equal(c.closed, undefined);
+  assert.deepEqual(step1.undo, { id: "001", to: "done", reason: "closed: duplicate", closed: closedMeta });
+
+  // Optimistic Undo back to done restores closed metadata immediately (0 delivered while pending), and rolls back to ready on refusal.
+  const undoTx = V.optimisticUndo(c, step1.undo);
+  assert.equal(c.column, "done");
+  assert.deepEqual(c.closed, closedMeta);
+  assert.equal(V.doneTrack([c], NOW).delivered, 0, "pending Undo of closed card never counts as delivered");
+  assert.equal(V.doneCount([c]), "1 closed");
+
+  undoTx.rollback();
+  assert.equal(c.column, "ready");
+  assert.equal(c.closed, undefined);
+});

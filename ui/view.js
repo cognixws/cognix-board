@@ -173,5 +173,73 @@ function doneTrack(list, now, all) {
   };
 }
 
-g.BoardView = { rel, since, ago, leaseOK, isDecision, isClosed, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneCount, doneTrack, GROUPS, NEEDS_ROWS, DONE_ROWS };
+const MERGE_RE = /^merge\s+\S+/, CLOSED_RE = /^closed:\s*\S+/i;
+
+function askCopy(kind, cardLabel, personalName) {
+  if (kind === "decide") return ["What did you decide?", "The answer closes the card and stays in its history.", "Your answer", "Save decision", "Decision"];
+  if (kind === "done") return [`What finished ${cardLabel}?`, `${personalName || "Personal"} has no repository, so no merge closes this card. Say what finished it; it stays in the card's history.`, "Paid the invoice", "Mark done", "What finished it"];
+  if (kind === "artifact") return [`What finished ${cardLabel}?`, "Say what finished its linked artifact, or write closed: <why> to close without delivering.", "Published the audit", "Mark done", "What finished it"];
+  if (kind === "close") return [`Close ${cardLabel}`, "Write merge <commit> if code landed, or closed: <why> to close without delivering.", "closed: superseded by another card", "Close card", "Close reason"];
+  return ["Which merge shipped it?", "Write merge and the commit that delivered the card, like merge a1b2c3d.", "merge a1b2c3d", "Mark merged", "Merge reference"];
+}
+
+function parseAsk(kind, raw, hasBranch) {
+  const v = String(raw ?? "").trim();
+  if (kind === "merge") {
+    return MERGE_RE.test(v) ? { reason: v } : { error: "Add the commit after merge." };
+  }
+  if (/^closed\s*:/i.test(v)) {
+    if (hasBranch) return { error: "Remove the branch link before closing without delivering." };
+    if (!CLOSED_RE.test(v)) return { error: "Add why after closed:." };
+    return { reason: v.replace(/^closed\s*:/i, "closed:") };
+  }
+  if (kind === "close") {
+    return MERGE_RE.test(v) ? { reason: v } : { error: "Write merge <commit> or closed: <why>." };
+  }
+  if (kind === "decide") {
+    const said = v.replace(/^decided:\s*/i, "").trim();
+    return said ? { reason: "decided: " + said } : { error: "Write the answer first." };
+  }
+  const said = v.replace(/^done:\s*/i, "").trim();
+  return said ? { reason: "done: " + said } : { error: "Say what finished it first." };
+}
+
+function optimisticMove(card, to, reason, fromDoneReason, nowIso) {
+  const from = card.column, wasClosed = card.closed;
+  const undoReason = from === "done" ? (fromDoneReason || (wasClosed && wasClosed.reason ? "closed: " + wasClosed.reason : null)) : undefined;
+  card.column = to;
+  if (to === "done" && CLOSED_RE.test(String(reason || ""))) {
+    card.closed = { reason: String(reason).replace(/^closed:\s*/i, "").trim(), by: "owner (page)", at: nowIso };
+  } else {
+    delete card.closed;
+  }
+  const undo = from !== "done" || undoReason
+    ? { id: card.id, to: from, reason: undoReason, ...(from === "done" && wasClosed ? { closed: wasClosed } : {}) }
+    : null;
+  return {
+    undo,
+    rollback() {
+      card.column = from;
+      if (wasClosed) card.closed = wasClosed;
+      else delete card.closed;
+    },
+  };
+}
+
+function optimisticUndo(card, u) {
+  const from = card.column, wasClosed = card.closed;
+  card.column = u.to;
+  if (u.to === "done" && u.closed) card.closed = u.closed;
+  else if (u.to === "done" && CLOSED_RE.test(String(u.reason || ""))) card.closed = { reason: String(u.reason).replace(/^closed:\s*/i, "").trim(), by: "owner (page)", at: new Date().toISOString() };
+  else delete card.closed;
+  return {
+    rollback() {
+      card.column = from;
+      if (wasClosed) card.closed = wasClosed;
+      else delete card.closed;
+    },
+  };
+}
+
+g.BoardView = { rel, since, ago, leaseOK, isDecision, isClosed, dispatchPending, liveNote, linkedRef, liveState, stateOf, cardNote, attention, byPriority, wip, priority, emptyLine, needsCap, doneAt, doneCount, doneTrack, askCopy, parseAsk, optimisticMove, optimisticUndo, GROUPS, NEEDS_ROWS, DONE_ROWS };
 })(typeof window !== "undefined" ? window : globalThis);

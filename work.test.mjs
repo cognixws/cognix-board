@@ -528,6 +528,20 @@ test("a closed card does not count as delivered work for nudges or work-ref link
   assert.equal(reconcileWorkRefs(store2, [refRow], NOW), false);
   assert.deepEqual(store2.boards[WS].cards["001"].links, []);
   assert.deepEqual(unlinkedWork(store2, [refRow], WS).map((x) => x.branch), ["feat/after-close"]);
+
+  // A repository card whose branch was unlinked and then closed via done: (artifact outcome) never gets that unmerged branch reattached by reconcileWorkRefs or applyWork.
+  const dir3 = seeded({
+    "001": { column: "ready", links: [{ kind: "artifact", ref: "report-1", title: "Report", by: "lead", at: NOW }] },
+  }, { controllers: ["lead"] });
+  const store3 = load(dir3);
+  const liveRow = agentEv("agent.started", { creator: "lead", ref: "001", running: true, branch: "feat/open", ahead: 1, merged: false });
+  assert.equal(reconcileWorkRefs(store3, [liveRow], NOW), true);
+  ops.link(store3, { board: WS, card: "001", kind: "branch", ref: "feat/open", remove: true }, { agent: "owner (page)", person: true, workspace: WS, now: NOW });
+  ops.move(store3, { board: WS, card: "001", to: "done", reason: "done: report published" }, { agent: "owner (page)", person: true, workspace: WS, now: NOW });
+  assert.equal(reconcileWorkRefs(store3, [liveRow], NOW), false);
+  assert.equal(applyWork(store3, liveRow, NOW), 0);
+  assert.equal(store3.boards[WS].cards["001"].links.some((l) => l.kind === "branch"), false);
+  assert.deepEqual(unlinkedWork(store3, [liveRow], WS).map((x) => x.branch), ["feat/open"]);
 });
 
 test("a confirmed queue-full refusal permits a retry after the rate interval", async () => {

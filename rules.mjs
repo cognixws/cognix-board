@@ -320,11 +320,26 @@ export const linksOf = (card) => (Array.isArray(card?.links) ? card.links : []);
 export const hasBranchLink = (card) => linksOf(card).some((l) => l.kind === "branch");
 export const hasArtifactLink = (card) => linksOf(card).some((l) => l.kind === "artifact");
 
+// Whether a Done card was closed without a merge in a way that forbids
+// attaching a branch until reopened: closed: <why> on any board, or an
+// artifact outcome (done: <outcome>) on a repository board. Merge closures,
+// GitHub upstream closures, decision cards and Personal boards are excluded.
+export function doneWithoutMerge(board, card) {
+  if (!card || card.column !== "done") return false;
+  if (card.closed) return true;
+  if (isPersonal(board) || isDecision(card)) return false;
+  const last = [...(card.history ?? [])].reverse().find((h) =>
+    h && (h.to === "done" || String(h.event ?? "").startsWith("moved to done") || h.event === "closed upstream"));
+  if (!last || last.event === "closed upstream") return false;
+  const reason = String(last.reason ?? String(last.event ?? "").replace(/^moved to done:\s*/, ""));
+  return DONE_RE.test(reason);
+}
+
 // Door R supplies Git branch names directly, including names the manual
 // branch input does not accept. Repeated observations keep one link.
-// A card closed without a merge rejects observed work links while closed.
+// A card closed without a merge rejects observed work links while in Done.
 export function linkObservedWork(board, card, kind, ref, title, who) {
-  if (!ref || card?.closed) return false;
+  if (!ref || doneWithoutMerge(board, card)) return false;
   const links = linksOf(card);
   const at = links.findIndex((link) => link.kind === kind && link.ref === ref);
   if (at >= 0 && !adoptsWorkLink(board, links[at], who)) return false;
@@ -350,6 +365,7 @@ function recordLink(card, links, at, link, existing) {
 export function promoteStarted(card, agent, now) {
   if ((card.column !== "backlog" && card.column !== "ready") || isDecision(card)) return false;
   card.column = "doing";
+  delete card.closed;
   card.updatedAt = now;
   card.history.push({ at: now, by: "board", kind: "moved", event: "moved to doing: the agent started", to: "doing", reason: "agent started", observed: true, agent });
   return true;
@@ -516,6 +532,7 @@ export const ops = {
     if (active >= wipLimit) throw new Error(`Doing column is at its limit of ${wipLimit}.`);
     card.assignee = { agent, since: now, leaseUntil: new Date(Date.now() + minutes * 60000).toISOString() };
     card.column = "doing";
+    delete card.closed;
     card.updatedAt = now;
     card.history.push({ at: now, by: agent, kind: "claimed", event: `claimed for ${minutes}m` });
     return card;
@@ -627,8 +644,9 @@ export const ops = {
       card.history.push({ at: now, by: agent, kind: "unlink", event: `unlinked ${kind}: ${gone.title || ref}`, link: kind, ref });
       return card;
     }
-    if (kind === "branch" && card.closed) {
-      throw new Error(`${card.id} is closed; move it out of Done before linking a branch.`);
+    if (kind === "branch") {
+      if (card.closed) throw new Error(`${card.id} is closed; move it out of Done before linking a branch.`);
+      if (doneWithoutMerge(board, card)) throw new Error(`${card.id} was closed without a merge; move it out of Done before linking a branch.`);
     }
     let title = String(args.title ?? "").trim().slice(0, 200);
     if (kind === "agent") title = String(found.name || ref).slice(0, 200);

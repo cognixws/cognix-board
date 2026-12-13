@@ -176,6 +176,7 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
     updated++;
     if (issue.state === "closed" && card.column !== "done") {
       card.column = "done";
+      delete card.closed;
       card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "closed upstream" });
       closed++;
     } else if (issue.state !== "closed" && card.column === "done") {

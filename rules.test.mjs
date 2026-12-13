@@ -973,3 +973,77 @@ test("a branch linked after closed: is refused until reopened, and a move racing
   const c3HasBranch = (c3.links ?? []).some((l) => l.kind === "branch");
   assert.equal(Boolean(c3.closed && c3HasBranch), false, "card never ends up both closed and branch-linked");
 });
+
+test("repository card closed via done: (artifact outcome) refuses branch attachment and raced agent-branch links until reopened", async (t) => {
+  const dir = seeded();
+  const s = load(dir);
+  ops.link(s, { board: WS, card: "001", kind: "artifact", ref: "art-1" }, { agent: HAND, now: NOW }, { title: "Audit", archived: false });
+  ops.link(s, { board: WS, card: "002", kind: "artifact", ref: "art-2" }, { agent: HAND, now: NOW }, { title: "Spec", archived: false });
+  save(dir, s);
+
+  // Direct branch link after done: outcome is refused until reopened.
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "done: audit published" }, BOSS).refused, false);
+  const late = runTool(load(dir), { protocol: "picode-tools/1", capability: "board", tool: "link",
+    arguments: { card: "001", kind: "branch", ref: "feat/unmerged" }, context: { agent: HAND, workspace: WS } }, NOW);
+  assert.equal(late.result.isError, true);
+  assert.match(late.result.content[0].text, /001 was closed without a merge; move it out of Done before linking a branch/);
+  assert.equal((load(dir).boards[WS].cards["001"].links ?? []).some((l) => l.kind === "branch"), false);
+
+  // Reopening permits linking a branch, and then forbids done: again.
+  assert.equal(tool(dir, "move", { card: "001", to: "doing" }, BOSS).refused, false);
+  const sOpen = load(dir);
+  ops.link(sOpen, { board: WS, card: "001", kind: "branch", ref: "feat/unmerged" }, { agent: HAND, now: NOW });
+  save(dir, sOpen);
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "done: audit published" }, BOSS).refused, true);
+
+  // Concurrent /tool agent link paused on streams() while POST /move commits done: on card 002.
+  let started, releaseStream;
+  const onStreams = new Promise((r) => { started = r; });
+  const gate = new Promise((r) => { releaseStream = r; });
+  const server = http.createServer(createHandler({
+    dataDir: dir, secret: "", toolKey: "k", onSync: async () => {},
+    agentFind: async () => ({ id: HAND, name: "Worker", running: true, workspaceId: WS }),
+    streams: async () => { started(); await gate; return [{ workspaceId: WS, agentId: HAND, branch: "feat/raced-done", running: true }]; },
+  }));
+  t.after(() => { releaseStream?.(); server.close(); });
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const base = `http://127.0.0.1:${server.address().port}`;
+
+  const linking = fetch(base + "/tool", { method: "POST", headers: { "x-board-tool-key": "k" },
+    body: JSON.stringify({ protocol: "picode-tools/1", capability: "board", tool: "link",
+      arguments: { card: "002", kind: "agent", ref: "Worker" }, context: { agent: BOSS, workspace: WS } }) }).then((r) => r.json());
+  await onStreams;
+  const moved = await fetch(base + "/move", { method: "POST",
+    body: JSON.stringify({ board: WS, card: "002", to: "done", reason: "done: spec published" }) });
+  assert.equal(moved.status, 200);
+  releaseStream();
+  await linking;
+  const c2 = load(dir).boards[WS].cards["002"];
+  assert.equal(c2.column, "done");
+  assert.equal((c2.links ?? []).some((l) => l.kind === "branch"), false, "raced agent link never attaches an unmerged branch to a done: card");
+});
+
+test("claiming an unleased closed card transitions it to Doing and clears closed; in-place renewal does not", () => {
+  const dir = seeded();
+  // Card 001 is unleased: close it, then claim it -> moves to doing and clears closed.
+  assert.equal(tool(dir, "move", { card: "001", to: "done", reason: "closed: duplicate" }, BOSS).refused, false);
+  assert.ok(load(dir).boards[WS].cards["001"].closed);
+  const claimed = tool(dir, "claim", { card: "001" }, BOSS);
+  assert.equal(claimed.refused, false, claimed.text);
+  const c1 = load(dir).boards[WS].cards["001"];
+  assert.equal(c1.column, "doing");
+  assert.equal(c1.closed, undefined);
+  assert.match(tool(dir, "list", { column: "doing" }, BOSS).text, /001 \[doing\] first/);
+  // Branch linking now works on the reopened Doing card.
+  const s = load(dir);
+  ops.link(s, { board: WS, card: "001", kind: "branch", ref: "feat/reclaimed" }, { agent: BOSS, now: NOW });
+  save(dir, s);
+  assert.equal(load(dir).boards[WS].cards["001"].links[0].ref, "feat/reclaimed");
+
+  // In-place lease renewal on a card already held by a1 that was closed while lease remained active keeps column=done and closed intact.
+  assert.equal(tool(dir, "move", { card: "003", to: "done", reason: "closed: paused" }, "a1").refused, false);
+  assert.equal(tool(dir, "claim", { card: "003", lease_min: 30 }, "a1").refused, false);
+  const c3 = load(dir).boards[WS].cards["003"];
+  assert.equal(c3.column, "done");
+  assert.equal(c3.closed?.reason, "paused");
+});
