@@ -1,5 +1,34 @@
 # Changelog
 
+## 0.24.0 (apiVersion 29)
+
+- Repository boards can close cards that have no merge without weakening the
+  merge rule for code:
+  - Any card with a branch link still closes only with `merge <revision>`
+    (decision cards keep `decided: <answer>`).
+  - A card with no branch link and at least one artifact link also closes as
+    delivered with `done: <outcome>`.
+  - Any card with no branch link can close without delivering with
+    `closed: <why>` (abandoned, split, discarded). It sits in the Done column
+    with `card.closed = { reason, by, at }` and a distinct **Closed** badge on
+    the Board page (desktop, phone, List view and card drawer, dark and light
+    themes), and is excluded from delivered Done counts (`list` marks it
+    `[closed]`, `doneTrack` and the header summary exclude it from delivered
+    and "done this week" counts, and it neither suppresses unlinked-branch
+    nudges nor auto-links observed branches while closed).
+  - Moving a closed card out of Done (`move`, `release`, `claim`, or GitHub
+    `reopened upstream`) or landing a merge on it clears `card.closed`; linking
+    a branch to a closed card or to a repository card closed with `done:`
+    (artifact outcome) is refused until it is reopened. `done:` and `closed:`
+    obey the board's `controllers` list (the person on the page is never
+    restricted), and refusals name the accepted forms for the card's case.
+  - Personal boards keep their behaviour (`done: <outcome>` needs no artifact
+    link there) and also accept `closed: <why>` when no branch is linked.
+    GitHub-synced cards keep upstream close/reopen sync: an issue closed on
+    GitHub moves to Done (`closed upstream`), keeps a local `closed` state if
+    already closed locally, and reopens to Backlog (clearing `closed`) if the
+    upstream issue is open on sync.
+
 ## 0.23.0 (apiVersion 29)
 
 - The built-in Personal workspace is a Board workspace: turn the Board on

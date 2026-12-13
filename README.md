@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.22.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.24.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -54,7 +54,7 @@ Agents get the `board` tools in the workspaces where the Board is on, the built-
 |---|---|
 | `list`, `next` | Read a board's cards. The controller also sees unlinked branches. (`detail: true` adds each body and latest note, cut to a size limit); take the first ready card with no blockers |
 | `claim`, `release` | Hold a card for a while (a lease the holder renews), or give it back |
-| `move` | Move a card between stages; Done needs the merge that closed it |
+| `move` | Move a card between stages; Done needs `merge <revision>` when a branch is linked (or `decided: <answer>` on a decision card), and otherwise also accepts `done: <outcome>` when an artifact is linked (or on Personal) or `closed: <why>` to close without delivering |
 | `edit` | Change a card's title, body, priority, labels, or blockers, with what was there kept in its activity (not on cards imported from an issue) |
 | `comment` | Write a note on a card |
 | `create` | Add a card (once per outside source, such as an issue) |
@@ -67,6 +67,13 @@ never as an instruction. A card in Doing, Review or Blocked that is linked
 to a branch (or to an agent, whose own branch is then watched) moves to
 Done by itself when COGNIX[WS] sees that branch merged, and the card shows
 the linked agent's live state: working, answered, needs you or stopped.
+A card with no branch link can also close as delivered when it links an
+artifact (`done: <outcome>`), or close without delivering (`closed: <why>`),
+which keeps it in the Done column with a **Closed** badge and leaves it out of
+delivered counts. Moving a closed card out of Done clears its closed state.
+GitHub-synced issues keep their upstream close/reopen sync: closing on GitHub
+moves the card to Done (`Closed on GitHub`), and an issue still open on GitHub
+reopens a locally closed card to Backlog on the next sync (clearing `closed`).
 
 On hosts that expose the agent's work item reference, pass the card's exact
 ID as `ref` when creating an agent in that workspace. The Board links the

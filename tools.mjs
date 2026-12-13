@@ -13,7 +13,8 @@ function cardText(card) {
   const who = card.assignee ? `claimed by ${card.assignee.agent} until ${card.assignee.leaseUntil}` : "unclaimed";
   const blocked = (card.blockedBy ?? []).length ? `blocked by ${card.blockedBy.join(", ")}` : "no blockers";
   const steps = card.checklist?.length ? `; steps ${card.checklist.filter((x) => x.done).length}/${card.checklist.length}` : "";
-  return `${card.id} [${card.column}] ${card.title} (${card.priority}; ${who}; ${blocked}${steps})`;
+  const closed = card.closed ? `; closed: ${flat(card.closed.reason ?? "")}` : "";
+  return `${card.id} [${card.closed ? "closed" : card.column}] ${card.title} (${card.priority}; ${who}; ${blocked}${steps}${closed})`;
 }
 
 export const TOOL_NAMES = ["list", "next", "claim", "release", "move", "comment", "create", "link", "check", "edit"];

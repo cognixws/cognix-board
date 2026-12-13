@@ -1,4 +1,4 @@
-import { newBoard, ops, trustedLinks, MERGE_WATCH, landCard, boardSettings, mayControl, LINKS_MAX } from "./rules.mjs";
+import { newBoard, ops, trustedLinks, MERGE_WATCH, landCard, boardSettings, mayControl, LINKS_MAX, doneWithoutMerge } from "./rules.mjs";
 
 // Git worktrees can change outside the host feed. Page, tools and badge
 // share a snapshot. Actions wait out any poll that started before the click.
@@ -59,7 +59,7 @@ export function unlinkedWork(store, streams, workspaceId, showIgnored = false) {
     for (const row of streams ?? []) {
       if (row.workspaceId !== workspaceId || !row.branch || !row.agentId || !row.ref) continue;
       const card = board.cards?.[String(row.ref)];
-      if (!card) continue;
+      if (!card || doneWithoutMerge(board, card)) continue;
       if (row.creator != null && !mayControl(controllers, row.creator)) continue;
       const links = card.links ?? [];
       const wouldLink = (kind, ref) => {

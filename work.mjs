@@ -26,7 +26,7 @@
 // missed in between can be recovered from streams and the ancestry poll.
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
-import { load, save, trustedLinks, boardSettings, mayControl, linkObservedWork, promoteStarted, isPersonal } from "./rules.mjs";
+import { load, save, trustedLinks, boardSettings, mayControl, linkObservedWork, promoteStarted, isPersonal, doneWithoutMerge } from "./rules.mjs";
 import { applyLandedBranch, mergeBranches } from "./intake.mjs";
 
 const NOTE_MAX = 300;
@@ -65,6 +65,7 @@ function applyWorkRef(store, row, now, snapshot = false) {
   if (row.creator != null && !mayControl(boardSettings(board).controllers, row.creator)) return null;
 
   const card = board.cards[row.ref];
+  if (doneWithoutMerge(board, card)) return null;
   const who = { agent: "board", now };
   const agent = linkObservedWork(board, card, "agent", row.agentId, row.agentName, who);
   const branch = linkObservedWork(board, card, "branch", row.branch, "", who);

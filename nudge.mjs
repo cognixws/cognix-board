@@ -1,5 +1,5 @@
 import { mergeBranches, unlinkedWork } from "./intake.mjs";
-import { boardSettings } from "./rules.mjs";
+import { boardSettings, doneWithoutMerge } from "./rules.mjs";
 import { openDb } from "./store.mjs";
 
 const INTERVAL_MS = 30_000;
@@ -7,8 +7,9 @@ const INTERVAL_MS = 30_000;
 function controllerBoard(store, row) {
   const { workspaceId, creator, agentId, branch, ref } = row;
   const board = store.boards?.[workspaceId];
+  const refCard = ref && Object.hasOwn(board?.cards ?? {}, ref) ? board.cards[ref] : null;
   if (store.settingsMoved && workspaceId && board?.workspace === workspaceId && branch && agentId && creator &&
-      boardSettings(board).controllers.includes(creator) && !(ref && Object.hasOwn(board.cards ?? {}, ref))) return board;
+      boardSettings(board).controllers.includes(creator) && !(refCard && !doneWithoutMerge(board, refCard))) return board;
 }
 
 export function rememberNudgeStarts(dir, store, rows, now = Date.now()) {
@@ -82,10 +83,11 @@ export async function nudgeUnlinked(dir, call, store, streams, now = Date.now(),
     const { workspaceId, branch, creator, agentId, agentName } = row;
     const board = controllerBoard(store, row);
     if (!board) continue;
-    // A clean worktree at its base also reports merged. A Done card that
-    // already follows this integrated branch distinguishes tracked work.
+    // A clean worktree at its base also reports merged. A delivered Done card
+    // that already follows this integrated branch distinguishes tracked work;
+    // a card closed without delivering does not.
     if (row.merged && Object.values(board.cards ?? {}).some((card) =>
-      card.column === "done" && mergeBranches(board, card, live).includes(branch))) continue;
+      card.column === "done" && !doneWithoutMerge(board, card) && mergeBranches(board, card, live).includes(branch))) continue;
     if (!unlinked.has(workspaceId)) {
       unlinked.set(workspaceId, new Set(unlinkedWork(store, live, workspaceId).map((item) => item.branch)));
     }

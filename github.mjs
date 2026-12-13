@@ -7,8 +7,8 @@
 // - open issue, card exists        → refresh title/body/labels/priority/
 //                                   updatedAt; column and assignee untouched
 // - closed issue, card not done    → done + "closed upstream" history event
-// - closed issue, card done        → field refresh only
-// - open issue, card done          → backlog + "reopened upstream" event
+// - closed issue, card done        → field refresh only (preserves local closed state if set)
+// - open issue, card done          → backlog + clear closed state + "reopened upstream" event
 // - pull_request object            → skipped (not an issue)
 // - no repo/token configured       → no-op; /status reports unconfigured
 // - 401 from GitHub                → no store write; status keeps auth error
@@ -176,10 +176,12 @@ export function syncStore(store, repo, issues, key, now = new Date().toISOString
     updated++;
     if (issue.state === "closed" && card.column !== "done") {
       card.column = "done";
+      delete card.closed;
       card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "closed upstream" });
       closed++;
     } else if (issue.state !== "closed" && card.column === "done") {
       card.column = "backlog";
+      delete card.closed;
       card.history.push({ at: now, by: "github-sync", kind: "upstream", event: "reopened upstream" });
       reopened++;
     }

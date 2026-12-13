@@ -35,7 +35,15 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.23.0");
+  assert.equal(m.version, "0.24.0");
+});
+
+test("move documents merge, done: for linked artifacts and Personal, and closed: without a branch", () => {
+  const tools = Object.fromEntries(m.agent.capabilities.flatMap((c) => c.tools).map((t) => [t.id, t]));
+  assert.match(tools.move.description, /done: <outcome>/);
+  assert.match(tools.move.description, /closed: <why>/);
+  assert.match(tools.move.inputSchema.properties.reason.description, /done: <outcome>/);
+  assert.match(tools.move.inputSchema.properties.reason.description, /closed: <why>/);
 });
 
 test("edit takes priority, labels and blockedBy; create and link describe work-ref linking", () => {

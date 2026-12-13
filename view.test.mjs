@@ -192,3 +192,97 @@ test("Done shows the six most recent and counts this week", () => {
   assert.equal(d.week, 8);
   assert.equal(V.doneTrack(list, NOW, true).rows.length, 10);
 });
+
+test("Closed cards show in Done rows by close time but never count as delivered or done this week", () => {
+  const list = [
+    card("d1", "done", { history: [{ at: iso(-2 * HOUR), event: "moved to done: merge abc1234" }] }),
+    card("c1", "done", { closed: { reason: "abandoned", by: "lead", at: iso(-1 * HOUR) }, history: [{ at: iso(-1 * HOUR), event: "moved to done: closed: abandoned" }] }),
+    card("c2", "done", { closed: { reason: "split", by: "lead", at: iso(-30 * MIN) }, history: [{ at: iso(-30 * MIN), event: "moved to done: closed: split" }] }),
+    card("d2", "done", { history: [{ at: iso(-10 * DAY), event: "moved to done: done: published audit" }] }),
+  ];
+  assert.equal(V.isClosed(list[0]), false);
+  assert.equal(V.isClosed(list[1]), true);
+  const d = V.doneTrack(list, NOW);
+  assert.deepEqual(d.rows.map((c) => c.id), ["c2", "c1", "d1", "d2"]);
+  assert.equal(d.total, 4);
+  assert.equal(d.delivered, 2);
+  assert.equal(d.week, 1, "only d1 was delivered this week; c1 and c2 are closed");
+  assert.equal(V.doneCount(list), "2 · 2 closed");
+  assert.equal(V.doneCount([list[0], list[3]]), "2");
+  assert.equal(V.doneCount([list[1], list[2]]), "2 closed", "never says 0 or counts closed cards as Done");
+  assert.equal(V.doneCount([]), "");
+});
+
+test("Done prompt copy keeps literal <why>/<commit>, validates closed: before fallback, and preserves Personal/decision free text", async () => {
+  const { readFileSync } = await import("node:fs");
+  const boardJs = readFileSync(new URL("./ui/board.js", import.meta.url), "utf8");
+  assert.match(boardJs, /<p>\$\{esc\(copy\[1\]\)\}<\/p>/, "popover help text escapes angle brackets so <why> and <commit> render as text");
+
+  // Prompt specs carry literal <why> / <commit>.
+  assert.match(V.askCopy("artifact", "001", "Personal")[1], /closed: <why>/);
+  assert.match(V.askCopy("close", "001", "Personal")[1], /merge <commit>.*closed: <why>/);
+
+  // Empty closed: is rejected on every prompt, never translated into done: closed: or decided: closed:.
+  for (const kind of ["artifact", "decide", "done", "close"]) {
+    const res = V.parseAsk(kind, "closed:", false);
+    assert.ok(res.error, `${kind} empty closed:`);
+    assert.equal(res.reason, undefined);
+  }
+  assert.ok(V.parseAsk("artifact", "   CLOSED:   ", false).error);
+
+  // Branch-linked decision (or Personal card with branch) rejects closed: rather than wrapping into decided:/done:.
+  const branchDecision = V.parseAsk("decide", "closed: superseded", true);
+  assert.ok(branchDecision.error);
+  assert.equal(branchDecision.reason, undefined);
+
+  // Valid closed: <why> passes through on branchless cards.
+  assert.equal(V.parseAsk("artifact", "closed: duplicates", false).reason, "closed: duplicates");
+  assert.equal(V.parseAsk("close", "closed: obsolete", false).reason, "closed: obsolete");
+  assert.equal(V.parseAsk("decide", "closed: moot", false).reason, "closed: moot");
+  assert.equal(V.parseAsk("done", "closed: cancelled", false).reason, "closed: cancelled");
+
+  // Personal and decision prompts preserve prior free-text wrapping even when text starts with "merge ".
+  assert.equal(V.parseAsk("done", "merge abc1234", false).reason, "done: merge abc1234");
+  assert.equal(V.parseAsk("done", "merge alternatives", false).reason, "done: merge alternatives");
+  assert.equal(V.parseAsk("decide", "merge abc1234", false).reason, "decided: merge abc1234");
+  assert.equal(V.parseAsk("decide", "merge alternatives", false).reason, "decided: merge alternatives");
+  // Repository artifact cards keep explicit merge <rev> as a merge closure while wrapping artifact outcomes in done:.
+  assert.equal(V.parseAsk("artifact", "merge abc1234", false).reason, "merge abc1234");
+  assert.equal(V.parseAsk("artifact", "Published the audit", false).reason, "done: Published the audit");
+});
+
+test("optimistic move and Undo preserve closed metadata while pending and roll back on refusal", () => {
+  const closedMeta = { reason: "duplicate", by: "lead", at: iso(-10 * MIN) };
+  const c = card("001", "done", { closed: closedMeta, history: [{ at: iso(-10 * MIN), event: "moved to done: closed: duplicate" }] });
+
+  // Moving closed card to ready captures closed metadata in undo token and clears closed optimistically.
+  const step1 = V.optimisticMove(c, "ready", undefined, "closed: duplicate", iso(0));
+  assert.equal(c.column, "ready");
+  assert.equal(c.closed, undefined);
+  assert.deepEqual(step1.undo, { id: "001", to: "done", reason: "closed: duplicate", closed: closedMeta });
+
+  // Optimistic Undo back to done restores closed metadata immediately (0 delivered while pending), and rolls back to ready on refusal.
+  const undoTx = V.optimisticUndo(c, step1.undo);
+  assert.equal(c.column, "done");
+  assert.deepEqual(c.closed, closedMeta);
+  assert.equal(V.doneTrack([c], NOW).delivered, 0, "pending Undo of closed card never counts as delivered");
+  assert.equal(V.doneCount([c]), "1 closed");
+
+  undoTx.rollback();
+  assert.equal(c.column, "ready");
+  assert.equal(c.closed, undefined);
+
+  // A GitHub card that was locally closed earlier, reopened upstream, and then closed upstream has no replayable local Undo reason.
+  const ghCard = card("002", "done", {
+    source: "github:o/r#1",
+    history: [
+      { kind: "moved", to: "done", reason: "closed: duplicate", event: "moved to done: closed: duplicate", at: iso(-3 * HOUR) },
+      { kind: "upstream", event: "reopened upstream", at: iso(-2 * HOUR) },
+      { kind: "upstream", event: "closed upstream", at: iso(-1 * HOUR) },
+    ],
+  });
+  assert.equal(V.doneReason(ghCard), null);
+  const ghStep = V.optimisticMove(ghCard, "ready", undefined, "closed: duplicate", iso(0));
+  assert.equal(ghCard.column, "ready");
+  assert.equal(ghStep.undo, null, "upstream-closed card offers no Undo and never resurrects stale local closed: reason");
+});

@@ -82,9 +82,21 @@ test("syncStore creates, refreshes, closes and reopens", () => {
   r = syncStore(store, "o/r", [issue(1, { state: "closed" })], "ws-1", NOW);
   assert.equal(r.closed, 1);
   assert.equal(c1.column, "done");
+  assert.equal(c1.closed, undefined, "upstream close moves to done without local closed badge");
   r = syncStore(store, "o/r", [issue(1)], "ws-1", NOW);
   assert.equal(r.reopened, 1);
   assert.equal(c1.column, "backlog");
+
+  // A synced card closed locally (closed: <why>): preserved if upstream is also closed, cleared if upstream is open/reopens.
+  c1.column = "done";
+  c1.closed = { reason: "duplicate", by: "lead", at: NOW };
+  r = syncStore(store, "o/r", [issue(1, { state: "closed", title: "still closed" })], "ws-1", NOW);
+  assert.equal(c1.column, "done");
+  assert.deepEqual(c1.closed, { reason: "duplicate", by: "lead", at: NOW });
+  r = syncStore(store, "o/r", [issue(1, { state: "open" })], "ws-1", NOW);
+  assert.equal(r.reopened, 1);
+  assert.equal(c1.column, "backlog");
+  assert.equal(c1.closed, undefined, "reopening upstream clears closed state");
 });
 
 test("mirrorableNotes takes only fresh unmirrored agent notes, from every board", () => {
