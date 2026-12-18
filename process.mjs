@@ -196,19 +196,55 @@ export function tidyBoards(store, on, now = new Date().toISOString()) {
   return changed;
 }
 
-// One artifact a link names (artifacts:read): its title and whether it is
-// archived, or null when the host answers that the Board cannot read it
-// (no such artifact, or a workspace the Board is off in). The host away
-// throws: the call then says the artifact could not be checked.
+// One artifact a link names (artifacts:read): its title, whether it is
+// archived, and its kind, entry and live version for the page's preview tiles,
+// or null when the host answers that the Board cannot read it (no such
+// artifact, or a workspace the Board is off in). The host away throws: the
+// call then says the artifact could not be checked.
 export async function hostArtifact(id) {
   if (!process.env.PICODE_URL || !process.env.PICODE_EXT_TOKEN) throw new Error("COGNIX[WS] could not be asked about that artifact");
   try {
     const out = await hostCall("/api/ext/v1/artifacts/" + encodeURIComponent(id));
-    return { title: out.artifact?.title || id, archived: !!out.artifact?.archivedAt };
+    const a = out.artifact || {}, live = a.live || {}, v = out.versions?.[0] || {};
+    const kind = a.kind || live.kind || "";
+    const entry = live.entry || v.entry || "";
+    const version = Number(a.liveVersion || live.n || v.n || 0);
+    return { title: a.title || id, archived: !!a.archivedAt, ...(kind ? { kind } : {}), ...(entry ? { entry } : {}), ...(version ? { version } : {}) };
   } catch (e) {
     if (/answered (404|403)/.test(e.message)) return null;
     throw new Error("COGNIX[WS] could not be asked about that artifact");
   }
+}
+
+// The kind, entry and version of the artifacts cards link, for the page's
+// image thumbnails and page tiles. Kept a few minutes so the page's 5 s read
+// does not ask the host again for every link; a missing one is retried sooner.
+const ARTIFACT_INFO_MS = 5 * 60 * 1000, ARTIFACT_GONE_MS = 45 * 1000;
+export async function artifactsOnCards(store, read, cache = new Map(), now = Date.now()) {
+  const ids = new Set();
+  for (const b of Object.values(store?.boards ?? {})) {
+    for (const c of Object.values(b?.cards ?? {})) {
+      for (const l of Array.isArray(c?.links) ? c.links : []) if (l?.kind === "artifact" && l.ref) ids.add(String(l.ref));
+    }
+  }
+  const out = {};
+  await Promise.all([...ids].map(async (id) => {
+    let hit = cache.get(id);
+    if (!hit || now - hit.at >= (hit.info ? ARTIFACT_INFO_MS : ARTIFACT_GONE_MS)) {
+      let info = null, failed = false;
+      try { info = await read(id); } catch { failed = true; }
+      if (failed && hit?.info) {
+        // Host away: keep the kind we had and retry sooner.
+        hit.at = now - ARTIFACT_INFO_MS + ARTIFACT_GONE_MS;
+      } else {
+        info = info && (info.kind || info.entry) ? { kind: info.kind || "", entry: info.entry || "", version: Number(info.version || 0) } : null;
+        hit = { at: now, info };
+        cache.set(id, hit);
+      }
+    }
+    if (hit.info) out[id] = { kind: hit.info.kind, entry: hit.info.entry, ...(hit.info.version ? { version: hit.info.version } : {}) };
+  }));
+  return out;
 }
 
 // One agent a link names, by id or by exact name (agents:read), asked fresh:
@@ -453,7 +489,7 @@ const hostStreams = (force) => process.env.PICODE_URL && process.env.PICODE_EXT_
 // The page's endpoints. GET /board returns the store and the sync facts;
 // the POST routes run the same rules.mjs ops the agent executor runs.
 export function createHandler(deps = {}) {
-  const dirs = { dataDir: deps.dataDir ?? dataDir, streams: deps.streams ?? hostStreams, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, agentFind: deps.agentFind ?? hostAgentFind, token: deps.token ?? (() => hasToken) };
+  const dirs = { dataDir: deps.dataDir ?? dataDir, streams: deps.streams ?? hostStreams, secret: deps.secret ?? proxySecret, toolKey: deps.toolKey ?? toolKey, storeError: deps.storeError ?? (deps.dataDir ? () => sqliteMissing : () => storeError), onSync: deps.onSync ?? syncTick, agents: deps.agents ?? hostAgents, workspaces: deps.workspaces ?? hostWorkspaces, templates: deps.templates ?? hostTemplates, artifact: deps.artifact ?? hostArtifact, artifactCache: deps.artifactCache ?? new Map(), agentFind: deps.agentFind ?? hostAgentFind, token: deps.token ?? (() => hasToken) };
   const handle = route(dirs);
   // The store throws when its database cannot be read (load never answers
   // an empty board for one it could not read): the caller gets the reason.
@@ -506,8 +542,8 @@ function route(dirs) {
     // it could not read the board, never an empty one.
     if (url.pathname !== "/sync" && dirs.storeError()) { json(res, 503, { error: dirs.storeError() }); return; }
     if (req.method === "GET" && url.pathname === "/board") {
-      const [workspaces, streams, agents] = await Promise.all([dirs.workspaces(), dirs.streams(), dirs.agents(load(dirs.dataDir))]);
       const store = load(dirs.dataDir);
+      const [workspaces, streams, agents, artifacts] = await Promise.all([dirs.workspaces(), dirs.streams(), dirs.agents(store), artifactsOnCards(store, dirs.artifact, dirs.artifactCache)]);
       let pruned = false;
       if (streams) {
         for (const ws of workspaces ?? []) pruned = pruneIgnored(store.boards[ws.id], streams) || pruned;
@@ -523,7 +559,7 @@ function route(dirs) {
         ignoredWork: Object.fromEntries((workspaces ?? []).map((ws) => [ws.id, unlinkedWork(store, streams ?? streamReader.rows, ws.id, true)])),
         adopted: store.adopted ?? null,
         providers: status.providers, lastOk: status.lastOk, lastError: status.lastError, lastTick: status.lastTick,
-        agents: agentsOnCards(store, agents),
+        agents: agentsOnCards(store, agents), artifacts,
       });
       return;
     }

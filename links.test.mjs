@@ -256,7 +256,7 @@ test("the page can undo removing a non-ASCII Door R branch from the same card", 
 });
 
 test("row: the process maps the host's answers about an artifact", async (t) => {
-  const answers = { "ok-1": [200, { artifact: { id: "ok-1", title: "A report", archivedAt: null } }], "old-1": [200, { artifact: { id: "old-1", title: "Old", archivedAt: "2026-11-01T00:00:00Z" } }], "missing-1": [404, { error: "not found" }], "denied-1": [403, { error: "no" }], "broken-1": [500, { error: "boom" }] };
+  const answers = { "ok-1": [200, { artifact: { id: "ok-1", title: "A report", archivedAt: null } }], "old-1": [200, { artifact: { id: "old-1", title: "Old", archivedAt: "2026-11-01T00:00:00Z" } }], "pic-1": [200, { artifact: { id: "pic-1", title: "Shot", archivedAt: null, kind: "document", liveVersion: 2, live: { n: 2, kind: "document", entry: "shot.png" } }, versions: [{ n: 2, kind: "document", entry: "shot.png" }] }], "missing-1": [404, { error: "not found" }], "denied-1": [403, { error: "no" }], "broken-1": [500, { error: "boom" }] };
   const seen = [];
   const host = http.createServer((req, res) => {
     seen.push([req.url, req.headers["x-picode-extension-token"]]);
@@ -272,6 +272,7 @@ test("row: the process maps the host's answers about an artifact", async (t) => 
   process.env.PICODE_EXT_TOKEN = "tok";
   assert.deepEqual(await hostArtifact("ok-1"), { title: "A report", archived: false });
   assert.deepEqual(await hostArtifact("old-1"), { title: "Old", archived: true });
+  assert.deepEqual(await hostArtifact("pic-1"), { title: "Shot", archived: false, kind: "document", entry: "shot.png", version: 2 });
   assert.equal(await hostArtifact("missing-1"), null);
   assert.equal(await hostArtifact("denied-1"), null);
   await assert.rejects(hostArtifact("broken-1"), /could not be asked/);
@@ -281,6 +282,36 @@ test("row: the process maps the host's answers about an artifact", async (t) => 
   await new Promise((r) => { host.close(r); host.closeAllConnections(); });
   process.env.PICODE_URL = `http://127.0.0.1:${port}`;
   await assert.rejects(hostArtifact("ok-1"), /could not be asked/);
+});
+
+test("row: GET /board joins the kind, entry and version of linked artifacts, kept across reads", async (t) => {
+  const dir = seeded();
+  const store = load(dir);
+  store.boards[WS].cards["001"].links = [
+    { kind: "artifact", ref: "img-1", title: "shot.png", by: HAND, at: NOW },
+    { kind: "artifact", ref: "page-1", title: "mockup.html", by: HAND, at: NOW },
+  ];
+  save(dir, store);
+  let asked = 0;
+  const info = {
+    "img-1": { title: "shot.png", archived: false, kind: "document", entry: "shot.png", version: 2 },
+    "page-1": { title: "mockup.html", archived: false, kind: "page", entry: "mockup.html", version: 1 },
+  };
+  const server = http.createServer(createHandler({
+    dataDir: dir, secret: "", toolKey: "k", onSync: async () => {}, workspaces: async () => [], streams: async () => null, agents: async () => null,
+    artifact: async (id) => { asked += 1; return info[id] ?? null; },
+  }));
+  t.after(() => server.close());
+  await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const url = `http://127.0.0.1:${server.address().port}/board`;
+  const body = await (await fetch(url)).json();
+  assert.deepEqual(body.artifacts, {
+    "img-1": { kind: "document", entry: "shot.png", version: 2 },
+    "page-1": { kind: "page", entry: "mockup.html", version: 1 },
+  });
+  assert.equal(asked, 2);
+  await (await fetch(url)).json();
+  assert.equal(asked, 2, "a second read keeps the artifact kinds");
 });
 
 for (const { name, column = "ready", controllers = [BOSS], caller = BOSS, running = true, workspace = WS,

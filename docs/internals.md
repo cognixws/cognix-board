@@ -13,7 +13,7 @@ commitment.
 
 | File | Does |
 |---|---|
-| `picode-extension.json` | Manifest (apiVersion 29, 0.24.0): `board` capability (10 tools), its database's migrations (`storage`), own page, background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact |
+| `picode-extension.json` | Manifest (apiVersion 32, 0.25.0): `board` capability (10 tools), its database's migrations (`storage`), own page (also a workspace page entry, with its Apps tile kept), background process, three install settings (the GitHub token, the API base and Dispatch without asking; the rest is each board's); asks for `agents:read` so a card shows its agent's name, CLI and state and `artifacts:read` so a linked image can ask door V for a thumbnail, and declares `ui.places` so a click on the page opens that agent, the Inbox request, the settings or an artifact, and `ui.attach` so a file the person drops on a card becomes an artifact (or an HTML page artifact) |
 | `execute.mjs` | The executor: hands each of the 10 tool calls to the process (`process.json` in the data dir names its port and a per-start key) and prints the answer; it never opens the database |
 | `tools.mjs` | The 10 tools, run by the process on the store |
 | `store.mjs` | The store in the extension's `data.db` (`node:sqlite`): load, save only what changed, typed activity rows, and the one-time move from `boards.json` (`node --test store.test.mjs`) |
@@ -87,15 +87,30 @@ browser. The person removes a link from the card, with Undo. Fifty links
 at most per card. The decision table is in `docs/plans/board-cards.md`
 (C1) and `links.test.mjs`.
 
-## Files on a card (0.14.0)
+## Files on a card (0.14.0, HTML and previews 0.25.0)
 
-The person drops a screenshot, an image or a PDF on an open card, or picks
-it with **Add file**: the page hands it to COGNIX[WS] (door Q,
-`ui.attach`), which files it as the person's document artifact in the
-board's workspace, and the card links it. PDF, PNG, JPEG, GIF, WebP, SVG,
-Markdown, Mermaid and CSV, 16 MiB each, five at a time. Removing the link
-leaves the artifact in Artifacts. An agent does the same by publishing an
-artifact and linking it.
+The person drops a screenshot, an image, a PDF or one HTML page on an open
+card, or picks it with **Add file**: the page hands it to COGNIX[WS] (door Q,
+`ui.attach`), which files it as a document artifact (or, for a single
+`.html`/`.htm`, a sandboxed page artifact authored by the extension, ADR-0473)
+in the board's workspace, and the card links it. PDF, PNG, JPEG, GIF, WebP,
+SVG, Markdown, Mermaid, CSV and single HTML pages, 16 MiB each, five at a
+time; folders and zip are refused by the host door. Removing the link leaves
+the artifact in Artifacts. An agent does the same by publishing an artifact
+and linking it.
+
+In the card details, a linked image artifact shows a small thumbnail through
+door V (`picode.use("thumbnail").image`, granted to a page opened with a
+workspace context). `GET /board` carries each linked artifact's kind, entry
+and live version from `artifacts:read`, kept a few minutes in the process;
+the page keeps thumbnails per artifact version and fetches at most four at a
+time. PNG, JPEG, GIF and small static WebP come back as data URLs; SVG, large
+or animated WebP, a missing link and any refusal fall back to an image icon
+tile. A linked page artifact shows a page tile beside its title, never a
+nested iframe; clicking either opens the viewer through door P. The Board page is
+also declared in `contributes.workspace` so a workspace tab gives it the
+workspace context door V needs, while the Apps tile and sidebar shortcut keep
+the standalone page.
 
 ## Done when the merge lands (0.13.0)
 

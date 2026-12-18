@@ -430,6 +430,13 @@ a.bd-d-src:hover { color: var(--pc-text); text-decoration: underline; }
 .bd-lk:hover { background: var(--bd-fill); }
 .bd-lk-main { display: inline-flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; color: var(--pc-text); text-decoration: none; text-align: left; }
 .bd-lk-main .bd-i { width: 15px; height: 15px; flex: none; color: var(--bd-muted); }
+/* A linked image (door V) or HTML page (door Q) gets a small preview tile;
+   an image the door cannot make (SVG, large WebP) falls back to this glyph. */
+.bd-thumb { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--bd-line); border-radius: calc(var(--pc-radius) + 2px); background: var(--bd-fill-2); color: var(--bd-muted); }
+.bd-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
+.bd-thumb .bd-i { width: 19px; height: 19px; }
+.bd-thumb.is-page { background: var(--pc-bg); color: var(--pc-text); }
+.bd-thumb.is-loading { background: var(--bd-fill-2); animation: bd-pulse 1.6s ease-in-out infinite; }
 a.bd-lk-main:hover .bd-lk-title, button.bd-lk-main:hover .bd-lk-title { text-decoration: underline; }
 .bd-lk-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .bd-lk-title.is-code { font-family: var(--pc-font-code); font-size: var(--pc-fs-label); }
@@ -591,6 +598,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
   .bd-lk { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; padding: 6px 0 6px 8px; }
   .bd-lk-main { grid-column: 1; grid-row: 1; }
   .bd-lk-meta { grid-column: 1; grid-row: 2; max-width: none; padding-left: 23px; }
+  .bd-lk-main.has-tile ~ .bd-lk-meta { padding-left: 52px; }
   .bd-lk-x { grid-column: 2; grid-row: 1 / span 2; align-self: center; }
   /* A step's who goes under its text too, aligned with it. */
   .bd-ck { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; }
@@ -635,7 +643,7 @@ textarea.bd-input { height: auto; min-height: 76px; padding: 8px 10px; resize: v
 @media (prefers-reduced-motion: reduce) {
   .bd-drawer { animation-name: bd-fade; }
   .bd-ghost { transform: none; }
-  .bd-lk.is-adding .bd-dot, .bd-sk { animation: none; }
+  .bd-lk.is-adding .bd-dot, .bd-sk, .bd-thumb.is-loading { animation: none; }
   .bd-spin::before { content: "\2839"; animation: none; }
 }
 

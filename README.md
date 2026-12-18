@@ -5,7 +5,7 @@ platform where people and AI agents work together. It gives each workspace
 one page with its work in flight: what waits for you, which agent holds each
 card, what is ready to land and what already landed.
 
-Version 0.24.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
+Version 0.25.0 · `apiVersion` 32 · Apache-2.0 · no dependencies (Node.js
 22.13 or newer, which COGNIX[WS] installs).
 
 ## What you see
@@ -36,8 +36,13 @@ Version 0.24.0 · `apiVersion` 29 · Apache-2.0 · no dependencies (Node.js
   lines grouped by stage.
 - **A shortcut under the Inbox**, if you add it, with the number of cards that
   wait for you (Review, blocked decisions, and unlinked branches).
-- **Drop a file** (screenshot, image, PDF, Markdown, CSV) on an open card: it
-  becomes an artifact in the workspace and the card links it.
+- **Drop a file** (screenshot, image, PDF, Markdown, CSV or one HTML page) on
+  an open card: it becomes an artifact in the workspace and the card links it.
+  A linked image shows a small thumbnail in the card's **Links and files** and
+  a linked HTML page shows a page tile beside its title; both open in their
+  viewer on click.
+  Each workspace's page strip also has a **Board** entry: opened there, the
+  Board follows that workspace and image thumbnails load in its cards.
 - **Each board has its own settings** (the gear beside the title): the GitHub
   repository whose issues sync in, which agents control the cards, how many
   cards may be in Doing at once, and the agent template that starts when a
@@ -104,7 +109,7 @@ moves an eligible card to Doing.
 | `inbox:write` | Put those approvals and the Board's questions in your Inbox |
 | `workspaces:read` | Give each workspace its board and name it |
 | `agents:read` | Show a card's agent, or the agent a card is linked to, by name, CLI and state; resolve an agent link by id or name |
-| `artifacts:read` | Check an artifact exists before a card links it, and keep its title |
+| `artifacts:read` | Check an artifact exists before a card links it, keep its title, and ask for a linked image's small thumbnail (door V) |
 | `messages:send` | Tell a controller about an unlinked branch using the Board’s extension identity |
 | `merge:read` | See whether a card's branch merged, to move it to Done |
 

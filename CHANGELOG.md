@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.25.0 (apiVersion 32)
+
+- A card's **Links and files** shows a small thumbnail for a linked image
+  artifact through door V (`picode.use("thumbnail").image`): PNG, JPEG, GIF
+  and a small static WebP render at up to 256 px; an SVG, a large or animated
+  WebP, a missing or broken artifact, or any refusal falls back to an image
+  icon tile. Clicking still opens the artifact in its viewer. Thumbnails are
+  cached per artifact version and fetched at most four at a time; a rate or
+  busy refusal is retried at the next open after 30 s.
+- A linked HTML page artifact shows a small page tile beside its title
+  instead of a preview iframe (pages cannot nest frames) and opens in the
+  sandboxed viewer through door P.
+- Dropping or picking a single `.html`/`.htm` file on a card now publishes it
+  through door Q as a sandboxed page artifact authored by the extension and
+  links it to the card; folders and zip archives are not accepted by the host
+  door.
+- The Board page is also a workspace page (`contributes.workspace`): opened
+  from a workspace's page strip it follows that workspace, which gives it the
+  workspace context door V needs for thumbnails. The Apps tile and sidebar
+  shortcut stay on the standalone page, where images fall back to an icon
+  tile.
+  The manifest's apiVersion is 32 to keep the Apps tile on the shared page.
+
 ## 0.24.0 (apiVersion 29)
 
 - Repository boards can close cards that have no merge without weakening the

@@ -47,6 +47,7 @@ const I = {
   doc: '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
   branch: '<line x1="6" x2="6" y1="3" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
   image: '<rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.09-3.09a2 2 0 0 0-2.82 0L6 21"/>',
+  page: '<rect width="18" height="15" x="3" y="4.5" rx="2"/><path d="M3 9h18"/><path d="M7 7h.01"/><path d="M10 7h.01"/>',
   commit: '<circle cx="12" cy="12" r="3"/><line x1="3" x2="9" y1="12" y2="12"/><line x1="15" x2="21" y1="12" y2="12"/>',
   // Checklist (0.12.0): a box with a tick, for the steps on the card's face.
   steps: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="m9 12 2 2 4-4"/>',
@@ -95,8 +96,13 @@ const pageState = await doors.use("state");
 // where to go instead of offering a button.
 const places = await doors.use("places");
 // Door Q (0.14.0): a file the person drops or picks becomes a document
-// artifact of the board's workspace, and the card links it.
+// artifact of the board's workspace, or an HTML page artifact (ADR-0473),
+// and the card links it.
 const attach = await doors.use("attach");
+// Door V (ADR-0473): a linked image artifact's small preview, in the
+// workspace the page is open in; null when the host grants no such door.
+const thumbnail = await doors.use("thumbnail");
+const contextDoor = await doors.use("context");
 
 // The host's language (0.23.0): COGNIX[WS] puts it on this page's <html
 // data-host-locale> (hostContext.locale), so the page names host things as
@@ -129,6 +135,80 @@ let fails = 0;           // reads failed in a row
 let lastGoodAt = 0;
 let lastJson = "";
 let shown = {};          // overlays the last draw had, so a redraw does not replay their entrance
+
+// Door V answers for the workspace the page was opened in: the workspace
+// page tab passes it as context. A standalone Board tab has none and falls
+// back to an image glyph.
+const contextWs = (c) => (c && c.workspace && typeof c.workspace.id === "string" ? c.workspace.id : "");
+let frameWs = contextDoor ? contextWs(contextDoor.current?.()) : "";
+const thumbs = new Map(); // artifact id + version → { k: "loading"|"image"|"icon", ... }
+const thumbQueue = [];
+let thumbActive = 0, thumbRenderQueued = false;
+const thumbKey = (l) => { const info = D && D.artifacts && D.artifacts[l.ref]; return l.ref + ":" + ((info && info.version) || 0); };
+const IMG_ART_RE = /\.(png|jpe?g|gif|webp|svg)$/i, PAGE_ART_RE = /\.html?$/i;
+const artInfo = (l) => (D && D.artifacts && D.artifacts[l.ref]) || null;
+function artLook(l) {
+  const info = artInfo(l), kind = info && info.kind, entry = (info && info.entry) || l.title || "";
+  return { info, image: kind ? kind === "document" && IMG_ART_RE.test(entry) : IMG_ART_RE.test(l.title || ""), page: kind ? kind === "page" : PAGE_ART_RE.test(l.title || "") };
+}
+function thumbWhy(t) {
+  if (t.reason === "svg") return "SVG image";
+  if (t.reason === "webp-too-large") return "Large WebP image";
+  if (t.reason === "webp-animated") return "Animated WebP image";
+  if (t.reason === "too-large" || t.code === "too-large") return "Image too large to preview";
+  if (t.code === "rate" || t.code === "busy") return "Thumbnail unavailable right now";
+  if (t.code === "workspace" || t.code === "permission") return "Thumbnail unavailable here";
+  return "Image preview unavailable";
+}
+function dropQueuedThumbs(keepCard) {
+  for (let i = thumbQueue.length - 1; i >= 0; i--) {
+    if (thumbQueue[i].card !== keepCard) { thumbs.delete(thumbQueue[i].key); thumbQueue.splice(i, 1); }
+  }
+}
+function warmThumbs(c) {
+  if (!c || !thumbnail || !frameWs || frameWs !== S.boardId) return;
+  dropQueuedThumbs(c.id);
+  for (const l of linksOf(c)) {
+    if (l.kind !== "artifact" || !artLook(l).image) continue;
+    const key = thumbKey(l), have = thumbs.get(key);
+    if (have && !(have.k === "icon" && have.retryAt && Date.now() >= have.retryAt)) continue;
+    const info = artInfo(l), version = (info && info.version) || 0;
+    thumbs.set(key, { k: "loading" });
+    thumbQueue.push({ id: l.ref, key, version, card: c.id });
+  }
+  pumpThumbs();
+}
+function pumpThumbs() {
+  dropQueuedThumbs(S.open);
+  while (thumbActive < 4 && thumbQueue.length) {
+    const job = thumbQueue.shift();
+    thumbActive++;
+    Promise.resolve().then(() => thumbnail.image(job.id, job.version ? { version: job.version } : undefined)).then((res) => {
+      const dataUrl = res && res.kind === "image" ? res.dataUrl : "";
+      if (typeof dataUrl === "string" && /^data:image\/(png|webp);base64,[A-Za-z0-9+/=]+$/.test(dataUrl)) thumbs.set(job.key, { k: "image", dataUrl });
+      else thumbs.set(job.key, { k: "icon", reason: res && res.reason ? String(res.reason) : "" });
+    }, (e) => {
+      const code = e && e.data && e.data.code ? String(e.data.code) : "";
+      thumbs.set(job.key, { k: "icon", code, ...(code === "rate" || code === "busy" ? { retryAt: Date.now() + 30000 } : {}) });
+    }).finally(() => {
+      thumbActive--;
+      queueThumbRender();
+      pumpThumbs();
+    });
+  }
+}
+function queueThumbRender() {
+  if (thumbRenderQueued) return;
+  thumbRenderQueued = true;
+  setTimeout(() => { thumbRenderQueued = false; if (visible() && S.open) render(); }, 40);
+}
+if (contextDoor && contextDoor.onChange) contextDoor.onChange((c) => {
+  const ws = contextWs(c);
+  if (ws === frameWs) return;
+  frameWs = ws;
+  if (ws && D && boardList().some((b) => b.id === ws) && S.boardId !== ws) { S.boardId = ws; S.open = null; }
+  render();
+});
 
 async function call(path, body) {
   const r = await proc.request(path, body === undefined ? { method: "GET" } : { method: "POST", body: JSON.stringify(body), contentType: "application/json" });
@@ -638,10 +718,26 @@ function checklistHTML(c) {
 // the browser, a branch and a merge are named. The section is absent while
 // the card has none.
 const LINK_ICON = { artifact: "doc", url: "out", branch: "branch", merge: "commit", agent: "link" };
+function artifactTile(l, look) {
+  if (look.image) {
+    if (!thumbnail) return `<span class="bd-thumb is-icon" title="Thumbnail unavailable" aria-hidden="true">${icon("image")}</span>`;
+    if (!frameWs || frameWs !== S.boardId) return `<span class="bd-thumb is-icon" title="Thumbnails show on a workspace's own Board tab" aria-hidden="true">${icon("image")}</span>`;
+    const t = thumbs.get(thumbKey(l));
+    if (!t || t.k === "loading") return `<span class="bd-thumb is-loading" aria-hidden="true"></span>`;
+    if (t.k === "image") return `<span class="bd-thumb" aria-hidden="true"><img src="${esc(t.dataUrl)}" alt="" data-thumb="${esc(thumbKey(l))}"></span>`;
+    return `<span class="bd-thumb is-icon" title="${esc(thumbWhy(t))}" aria-hidden="true">${icon("image")}</span>`;
+  }
+  if (look.page) return `<span class="bd-thumb is-page" title="HTML page" aria-hidden="true">${icon("page")}</span>`;
+  return "";
+}
 function linkMain(l) {
-  const glyph = icon(l.kind === "artifact" && /\.(png|jpe?g|gif|webp|svg)$/i.test(l.title || "") ? "image" : LINK_ICON[l.kind] || "link");
+  const look = l.kind === "artifact" ? artLook(l) : null;
+  const glyph = icon(look && look.image ? "image" : look && look.page ? "page" : LINK_ICON[l.kind] || "link");
   const title = esc(l.title || l.ref);
-  if (l.kind === "artifact" && places) return `<button class="bd-lk-main" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${glyph}<span class="bd-lk-title">${title}</span></button>`;
+  if (l.kind === "artifact" && places) {
+    const tile = artifactTile(l, look);
+    return `<button class="bd-lk-main ${tile ? "has-tile" : ""}" type="button" data-act="artifact" data-ref="${esc(l.ref)}" title="Open ${title}">${tile || glyph}<span class="bd-lk-title">${title}</span></button>`;
+  }
   if (l.kind === "agent") {
     const a = agentById(l.ref), live = liveOf(a);
     const name = esc(a.known ? a.name : l.title || l.ref);
@@ -652,9 +748,10 @@ function linkMain(l) {
   if (l.kind === "merge") return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title">Merged as <span class="is-code">${esc(shortRev(l.ref))}</span></span></span>`;
   return `<span class="bd-lk-main is-static" title="${esc(l.ref)}">${glyph}<span class="bd-lk-title ${l.kind === "artifact" ? "" : "is-code"}">${title}</span></span>`;
 }
-// Files the person adds: what the artifact store takes as a document, at
-// most 16 MiB each (the daemon checks again), five at a time.
-const ATTACH_EXT = /\.(pdf|png|jpe?g|gif|webp|svg|md|markdown|mmd|mermaid|csv)$/i;
+// Files the person adds: what the artifact store takes as a document or
+// page (single .html), at most 16 MiB each (the daemon checks again), five
+// at a time.
+const ATTACH_EXT = /\.(pdf|png|jpe?g|gif|webp|svg|md|markdown|mmd|mermaid|csv|html?)$/i;
 const ATTACH_MAX = 16 << 20, ATTACH_AT_ONCE = 5;
 function linksHTML(c) {
   const list = linksOf(c), adding = (S.adding || []).filter((a) => a.card === c.id);
@@ -662,7 +759,7 @@ function linksHTML(c) {
   if (!list.length && !adding.length && !canAdd) return "";
   const rows = list.map((l, i) => `<li class="bd-lk">${linkMain(l)}<span class="bd-lk-meta">${esc(whoSaid(l.by))}${l.at ? ` · ${since(l.at)}` : ""}</span>${failed ? "" : `<button class="bd-btn is-icon is-quiet bd-lk-x" type="button" data-act="unlink" data-i="${i}" aria-label="Remove link ${esc(l.title || l.ref)}">${icon("x")}</button>`}</li>`).join("");
   const wait = adding.map((a) => `<li class="bd-lk is-adding" aria-live="polite"><span class="bd-lk-main is-static"><span class="bd-dot" aria-hidden="true"></span><span class="bd-lk-title">Adding ${esc(a.name)}</span></span></li>`).join("");
-  const add = canAdd ? `<div class="bd-attach"><button class="bd-btn" type="button" data-act="attach">${icon("plus")}Add file</button><span class="bd-attach-hint">or drop a screenshot or PDF on the card</span><input type="file" id="bd-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.md,.csv"></div>` : "";
+  const add = canAdd ? `<div class="bd-attach"><button class="bd-btn" type="button" data-act="attach">${icon("plus")}Add file</button><span class="bd-attach-hint">or drop a screenshot, PDF or HTML page on the card</span><input type="file" id="bd-file" multiple hidden accept=".pdf,.png,.jpg,.jpeg,.gif,.webp,.svg,.md,.csv,.html,.htm"></div>` : "";
   return `<div class="bd-d-sec"><p class="bd-d-label">${canAdd ? "Links and files" : "Links"}</p>${rows || wait ? `<ul class="bd-links">${rows}${wait}</ul>` : ""}${add}</div>`;
 }
 // Adds the files the person dropped or picked to a card: each becomes a
@@ -674,7 +771,7 @@ async function addFiles(cardId, list) {
   // toast() only sets the notice: each one is drawn here.
   if (files.length > ATTACH_AT_ONCE) { toast(`Adding the first ${ATTACH_AT_ONCE} files. Add the rest after.`); render(); }
   for (const f of files.slice(0, ATTACH_AT_ONCE)) {
-    if (!ATTACH_EXT.test(f.name)) { toast(`${f.name} is not a PDF, an image, Markdown or CSV.`); render(); continue; }
+    if (!ATTACH_EXT.test(f.name)) { toast(`${f.name} is not a PDF, an image, Markdown, CSV or an HTML page.`); render(); continue; }
     if (f.size > ATTACH_MAX) { toast(`${f.name} is over 16 MiB.`); render(); continue; }
     const row = { card: cardId, name: f.name };
     S.adding = [...(S.adding || []), row]; render();
@@ -819,6 +916,12 @@ function measure() {
   root.classList.toggle("is-under", !!m && m.scrollTop > 2);
 }
 root.addEventListener("scroll", (e) => { if (e.target.id === "bd-board" || (e.target.classList && e.target.classList.contains("bd-main"))) measure(); }, true);
+root.addEventListener("error", (e) => {
+  const img = e.target;
+  if (!img || img.tagName !== "IMG" || !img.dataset || !img.dataset.thumb) return;
+  thumbs.set(img.dataset.thumb, { k: "icon", reason: "decode" });
+  queueThumbRender();
+}, true);
 
 // The app keeps a page it is not showing: it then has no size, and anything
 // drawn would be laid out for a page zero wide. Nothing is drawn or read
@@ -849,6 +952,7 @@ function render() {
   const toast = S.toast ? `<div class="bd-toast ${shown.toast === S.toast.text ? "is-still" : ""} ${(S.open && byId(S.open)) || S.setOpen ? "is-over-panel" : ""}" role="status"><span>${esc(S.toast.text)}</span>${S.toast.undo ? `<button class="bd-btn" type="button" data-act="undo">Undo</button>` : ""}</div>` : "";
   root.innerHTML = `<header class="bd-top"><div class="bd-headline"><h1 class="bd-title"><span class="bd-title-word">Board</span>${pick}</h1><span class="bd-head-tools">${syncChip()}${gear}</span></div><div class="bd-hero"><p class="bd-live">${liveHTML()}</p></div><div class="bd-tools">${tools}</div></header>${bannerHTML()}<div class="bd-main ${asList() ? "is-list" : ""}" data-keep="main">${needsHTML()}${intakeHTML()}${narrow ? tabsHTML() : ""}${asList() ? listHTML() : boardHTML()}</div>${S.setOpen ? settingsHTML() : drawerHTML()}${popHTML()}${toast}`;
   shown = { drawer: !!(S.open && byId(S.open)) || S.setOpen, ask: !!S.ask, link: !!S.linkPick, move: !!S.move, set: S.setOpen, keys: S.keysOpen, toast: S.toast ? S.toast.text : "" };
+  if (S.open && !S.setOpen) warmThumbs(byId(S.open));
 
   root.querySelectorAll("[data-keep]").forEach((el) => { const p = scroll[el.dataset.keep]; if (p) { el.scrollTop = p[0]; el.scrollLeft = p[1]; } });
   measure();
@@ -1357,7 +1461,8 @@ async function refresh(force) {
     if (!S.boardId || !list.some((b) => b.id === S.boardId)) {
       const has = (b) => fresh.boards[b.id] && Object.keys(fresh.boards[b.id].cards || {}).length;
       const withCards = list.find((b) => !b.loose && has(b)) || list.find(has);
-      S.boardId = list.some((b) => b.id === S.savedBoard) ? S.savedBoard : (withCards || list[0] || { id: null }).id;
+      const ctxBoard = frameWs && list.find((b) => b.id === frameWs) ? frameWs : null;
+      S.boardId = ctxBoard || (list.some((b) => b.id === S.savedBoard) ? S.savedBoard : (withCards || list[0] || { id: null }).id);
     }
     if (S.open && !byId(S.open)) S.open = null;
     if (force || was || json !== lastJson) { lastJson = json; render(); }

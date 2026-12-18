@@ -35,7 +35,16 @@ test("the shortcut (door S) needs apiVersion 29, one of its own pages and a coun
     assert.ok(m.ui.pages.some((p) => p.id === x.page), `${x.id}: page is one of its own`);
     assert.equal(x.badge, "count");
   }
-  assert.equal(m.version, "0.24.0");
+  assert.equal(m.version, "0.25.0");
+});
+
+test("the Board workspace page keeps its Apps tile and asks for artifacts:read for thumbnails", () => {
+  assert.ok(m.apiVersion >= 32, "ui.pages[].apps needs apiVersion 32");
+  assert.deepEqual(m.contributes?.workspace, { title: "Board", page: "board" });
+  const page = m.ui.pages.find((p) => p.id === "board");
+  assert.equal(page?.apps, true, "the standalone Board tab keeps its Apps tile");
+  assert.ok(m.permissions.includes("artifacts:read"), "door V needs artifacts:read");
+  assert.equal(m.ui.attach, true, "door Q accepts a dropped HTML page");
 });
 
 test("move documents merge, done: for linked artifacts and Personal, and closed: without a branch", () => {
